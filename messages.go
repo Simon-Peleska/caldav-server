@@ -3,7 +3,8 @@ package main
 // Suggestions from chat messages. Messages from Signal (and later WhatsApp)
 // are stored per chat; once a chat has been quiet for msgQuiet, a model reads
 // its recent messages and suggests appointments and tasks. Nothing reaches
-// the calendar until the user approves a suggestion in the web UI.
+// the calendar until the user approves a suggestion, in the web UI or in the
+// Signal notify group (signal.go).
 
 import (
 	"bytes"
@@ -75,6 +76,12 @@ CREATE TABLE IF NOT EXISTS msg_suggestions (
 	created    INTEGER NOT NULL,
 	updated    INTEGER NOT NULL,
 	PRIMARY KEY (user, uid)
+);
+CREATE TABLE IF NOT EXISTS signal_sent (
+	user TEXT NOT NULL,
+	ts   INTEGER NOT NULL,
+	uid  TEXT NOT NULL,
+	PRIMARY KEY (user, ts)
 );`
 
 const (
@@ -99,6 +106,7 @@ type msgConfig struct {
 	client             *http.Client
 	signalSocket       string        // signal-cli's JSON-RPC socket; "" = no Signal
 	signal             *sourceStatus // nil without Signal
+	notifyGroup        string        // Signal group for notifications and approvals; "" = none
 	mailIMAP           string        // host:port of an IMAP server (Proton Mail Bridge); "" = no email
 	mailUser, mailPass string
 	mail               *sourceStatus // nil without email
@@ -118,6 +126,9 @@ func loadMsgConfig() (*msgConfig, error) {
 	}
 	if c.signalSocket = os.Getenv("SIGNAL_SOCKET"); c.signalSocket != "" {
 		c.signal = &sourceStatus{name: "Signal", since: time.Now()}
+	}
+	if c.notifyGroup = os.Getenv("SIGNAL_NOTIFY_GROUP"); c.notifyGroup != "" && c.signalSocket == "" {
+		return nil, errors.New("SIGNAL_NOTIFY_GROUP is set but SIGNAL_SOCKET is not")
 	}
 	if c.mailIMAP = os.Getenv("MAIL_IMAP"); c.mailIMAP != "" {
 		c.mailUser, c.mailPass = os.Getenv("MAIL_USER"), os.Getenv("MAIL_PASSWORD")
@@ -328,6 +339,9 @@ func (s *server) processChats(ctx context.Context, now time.Time) {
 	if err == nil {
 		_, err = s.db.ExecContext(ctx, `UPDATE chat_state SET error = '', error_at = 0 WHERE user = ? AND error != '' AND error_at < ?`, user, cutoff.Unix())
 	}
+	if err == nil {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM signal_sent WHERE user = ? AND ts < ?`, user, now.Add(-signalReplyWindow).UnixMilli())
+	}
 	s.mu.Unlock()
 	if err != nil {
 		log.Printf("E-MSG-CLEANUP deleting old message text: %v", err)
@@ -414,6 +428,7 @@ func (s *server) processChat(ctx context.Context, now time.Time, c chatState) {
 		if _, err := s.sendToUser(ctx, user, "", msg); err != nil {
 			log.Printf("E-MSG-PUSH announcing a suggestion: %v", err)
 		}
+		s.announceOnSignal(ctx, sg)
 	}
 }
 
@@ -826,6 +841,21 @@ func (sg suggestion) when() string {
 	return start.Format("Mon 2 Jan 15:04")
 }
 
+// eventTimes gives an event suggestion's date, start and end as the form
+// shows them; start and end are "" for all-day events.
+func (sg suggestion) eventTimes() (date, start, end string) {
+	t, allDay, _ := parseLocal(sg.Start)
+	date = t.Format(layoutDay)
+	if allDay {
+		return date, "", ""
+	}
+	// The form has one date: an end on another day falls back to an hour.
+	if e, _, ok := parseLocal(sg.End); ok && e.Format(layoutDay) == date {
+		end = e.Format("15:04")
+	}
+	return date, t.Format("15:04"), end
+}
+
 func sourceName(source string) string {
 	switch source {
 	case "signal":
@@ -972,15 +1002,7 @@ func (s *server) loadSuggestionsView(ctx context.Context, user string, now time.
 			view.Context += " · " + sg.Location
 		}
 		if sg.Kind == "event" {
-			start, allDay, _ := parseLocal(sg.Start)
-			view.Date = start.Format(layoutDay)
-			if !allDay {
-				view.Start = start.Format("15:04")
-				// The form has one date: an end on another day falls back to an hour.
-				if end, _, ok := parseLocal(sg.End); ok && end.Format(layoutDay) == view.Date {
-					view.End = end.Format("15:04")
-				}
-			}
+			view.Date, view.Start, view.End = sg.eventTimes()
 		} else {
 			due, allDay, _ := parseLocal(sg.Due)
 			est := time.Duration(sg.Est) * time.Minute
@@ -1090,11 +1112,29 @@ func (s *server) uiApprove(w http.ResponseWriter, r *http.Request, user string) 
 		return
 	}
 
+	object, code, err := s.approve(ctx, user, sg, summary, dtstart, dtend)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if code == "E-MSG-UI-APPROVE-RACE" {
+			status = http.StatusConflict
+		}
+		uiError(w, status, code, err)
+		return
+	}
+	log.Printf("ui %s: approved suggestion %s %q as %s", user, sg.UID, summary, object)
+	s.renderAfterDecision(w, ctx, user)
+}
+
+// approve writes the suggestion into the calendar, or, for one that moves an
+// approved entry still there, retimes that entry: the user may have added
+// alarms or notes to it since. It returns the object written.
+func (s *server) approve(ctx context.Context, user string, sg suggestion, summary, dtstart, dtend string) (string, string, error) {
+	now := time.Now()
 	object := sg.UID + ".ics"
 	var b strings.Builder
 	b.WriteString("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//caldav-server//messages//EN\r\nBEGIN:VEVENT\r\n")
 	b.WriteString("UID:" + sg.UID + "\r\n")
-	b.WriteString("DTSTAMP:" + time.Now().UTC().Format("20060102T150405Z") + "\r\n")
+	b.WriteString("DTSTAMP:" + now.UTC().Format("20060102T150405Z") + "\r\n")
 	b.WriteString(dtstart + "\r\n" + dtend + "\r\n")
 	b.WriteString(foldLine("SUMMARY:" + escapeText(summary)))
 	if sg.Location != "" {
@@ -1108,24 +1148,6 @@ func (s *server) uiApprove(w http.ResponseWriter, r *http.Request, user string) 
 	b.WriteString("END:VEVENT\r\nEND:VCALENDAR\r\n")
 	data := []byte(b.String())
 
-	object, code, err = s.approve(ctx, user, sg, object, data, func(old []byte) []byte { return retimeEvent(old, dtstart, dtend, summary, sg.Kind == "task") })
-	if err != nil {
-		status := http.StatusInternalServerError
-		if code == "E-MSG-UI-APPROVE-RACE" {
-			status = http.StatusConflict
-		}
-		uiError(w, status, code, err)
-		return
-	}
-	log.Printf("ui %s: approved suggestion %s %q as %s", user, sg.UID, summary, object)
-	s.renderAfterDecision(w, ctx, user)
-}
-
-// approve writes data as object, or, for a suggestion that moves an approved
-// entry still in the calendar, rewrites that entry with retime: the user may
-// have added alarms or notes to it since. It returns the object written.
-func (s *server) approve(ctx context.Context, user string, sg suggestion, object string, data []byte, retime func([]byte) []byte) (string, string, error) {
-	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1145,7 +1167,7 @@ func (s *server) approve(ctx context.Context, user string, sg suggestion, object
 			WHERE m.user = ? AND m.uid = ? AND m.state = 'approved'`, uiCal, user, sg.Replaces).Scan(&oldObject, &oldData)
 		switch {
 		case err == nil:
-			object, data = oldObject, retime(oldData)
+			object, data = oldObject, retimeEvent(oldData, dtstart, dtend, summary, sg.Kind == "task")
 		case errors.Is(err, sql.ErrNoRows):
 			log.Printf("msg: the entry suggestion %s moves is gone, adding it as new", sg.Replaces)
 		default:
@@ -1185,16 +1207,25 @@ func (s *server) uiReject(w http.ResponseWriter, r *http.Request, user string) {
 		uiError(w, http.StatusNotFound, "E-MSG-UI-REJECT-OFF", errors.New("suggestions from messages are not set up for this user"))
 		return
 	}
-	s.mu.Lock()
-	_, err := s.db.ExecContext(r.Context(), `UPDATE msg_suggestions SET state = 'rejected', quote = '', updated = ? WHERE user = ? AND uid = ? AND state = 'open'`,
-		time.Now().UnixNano(), user, r.FormValue("uid"))
-	s.mu.Unlock()
-	if err != nil {
+	if _, err := s.reject(r.Context(), user, r.FormValue("uid")); err != nil {
 		uiError(w, http.StatusInternalServerError, "E-MSG-UI-REJECT", err)
 		return
 	}
 	log.Printf("ui %s: rejected suggestion %s", user, r.FormValue("uid"))
 	s.renderAfterDecision(w, r.Context(), user)
+}
+
+// reject drops an open suggestion; false if it wasn't open (any more).
+func (s *server) reject(ctx context.Context, user, uid string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.ExecContext(ctx, `UPDATE msg_suggestions SET state = 'rejected', quote = '', updated = ? WHERE user = ? AND uid = ? AND state = 'open'`,
+		time.Now().UnixNano(), user, uid)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // renderAfterDecision answers with the suggestions card, plus the event list

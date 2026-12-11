@@ -94,15 +94,18 @@ func main() {
 	if err != nil {
 		log.Fatalf("E-PUSH-KEY loading the push key: %v", err)
 	}
-	go s.pushLoop()
 	if s.msg, err = loadMsgConfig(); err != nil {
 		log.Fatalf("E-MSG-CONFIG reading the messages settings: %v", err)
 	}
+	go s.pushLoop()
 	if s.msg != nil {
 		log.Printf("msg: suggestions on for %s, model %s at %s", s.msg.user, s.msg.model, s.msg.url)
 		go s.msgLoop()
 		if s.msg.signal != nil {
 			log.Printf("signal: reading messages from signal-cli at %s", s.msg.signalSocket)
+			if s.msg.notifyGroup != "" {
+				log.Printf("signal: notifications and approvals in the group %q", s.msg.notifyGroup)
+			}
 			go s.signalLoop()
 		}
 		if s.msg.mail != nil {

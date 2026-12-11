@@ -366,30 +366,37 @@ func (s *server) uiAddEvent(w http.ResponseWriter, r *http.Request, user string,
 // happens at this wall-clock time wherever the user is, which is what the
 // form asked for.
 func formTimes(r *http.Request) (dtstart, dtend string, status int, code string, err error) {
-	bad := http.StatusUnprocessableEntity
-	day, err := time.Parse("2006-01-02", r.FormValue("date"))
+	dtstart, dtend, code, err = entryTimes(r.FormValue("date"), r.FormValue("start"), r.FormValue("end"))
 	if err != nil {
-		return "", "", bad, "E-UI-EVENT-DATE", errors.New("the date is missing or invalid")
+		return "", "", http.StatusUnprocessableEntity, code, err
 	}
-	startText, endText := r.FormValue("start"), r.FormValue("end")
+	return dtstart, dtend, 0, "", nil
+}
+
+// entryTimes is formTimes for values that don't come from a form.
+func entryTimes(date, startText, endText string) (dtstart, dtend, code string, err error) {
+	day, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return "", "", "E-UI-EVENT-DATE", errors.New("the date is missing or invalid")
+	}
 	if startText == "" {
 		if endText != "" {
-			return "", "", bad, "E-UI-EVENT-END", errors.New("an end time needs a start time")
+			return "", "", "E-UI-EVENT-END", errors.New("an end time needs a start time")
 		}
-		return "DTSTART;VALUE=DATE:" + day.Format("20060102"), "DTEND;VALUE=DATE:" + day.AddDate(0, 0, 1).Format("20060102"), 0, "", nil
+		return "DTSTART;VALUE=DATE:" + day.Format("20060102"), "DTEND;VALUE=DATE:" + day.AddDate(0, 0, 1).Format("20060102"), "", nil
 	}
-	start, err := time.Parse("2006-01-02 15:04", r.FormValue("date")+" "+startText)
+	start, err := time.Parse("2006-01-02 15:04", date+" "+startText)
 	if err != nil {
-		return "", "", bad, "E-UI-EVENT-TIME", errors.New("the start time is invalid")
+		return "", "", "E-UI-EVENT-TIME", errors.New("the start time is invalid")
 	}
 	end := start.Add(time.Hour)
 	if endText != "" {
-		end, err = time.Parse("2006-01-02 15:04", r.FormValue("date")+" "+endText)
+		end, err = time.Parse("2006-01-02 15:04", date+" "+endText)
 		if err != nil || !end.After(start) {
-			return "", "", bad, "E-UI-EVENT-END", errors.New("the end time must be after the start time")
+			return "", "", "E-UI-EVENT-END", errors.New("the end time must be after the start time")
 		}
 	}
-	return "DTSTART:" + start.Format("20060102T150405"), "DTEND:" + end.Format("20060102T150405"), 0, "", nil
+	return "DTSTART:" + start.Format("20060102T150405"), "DTEND:" + end.Format("20060102T150405"), "", nil
 }
 
 // insertEvent holds the write lock only for the write, not for re-rendering.

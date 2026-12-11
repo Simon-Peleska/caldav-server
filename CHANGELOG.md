@@ -4,6 +4,7 @@
 
 - Suggestions from chat messages: an AI model (Hetzner Inference API by default) reads a chat once it has been quiet for 2 minutes and suggests appointments and tasks. They wait in the web UI, editable, until approved or rejected; approved tasks get a free slot and are marked flexible (`X-COACH-FLEXIBLE:TRUE`). Message text is deleted after 7 days. Errors carry `E-MSG-…` codes.
 - Signal as the first source: the server reads a signal-cli daemon's socket (`SIGNAL_SOCKET`), including group chats and what the user sends from the phone. The web UI shows the connection, the last message and the last error (`E-SIGNAL-…`). WhatsApp comes next.
+- Signal notify group (`SIGNAL_NOTIFY_GROUP`, e.g. `Kalender`): new suggestions and event alarms are posted there; 👍 or "ja" approves a suggestion, 👎 or "nein" rejects it, and the server confirms or answers with an error code.
 - Email as a source: Inbox and Sent of an IMAP server (`MAIL_IMAP`, e.g. Proton Mail Bridge), checked every minute without marking anything read; one chat per thread, quotes left out; from newsletters and shop mail only bought or booked items are suggested. Status and errors (`E-MAIL-…`) are shown like Signal's.
 - `POST /~/api/mail/catch-up?days=N` reads the email of the last N days once, for a start with mail from before email was set up (N from 1 to 92).
 

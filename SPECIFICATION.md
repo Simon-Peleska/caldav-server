@@ -22,7 +22,7 @@ It has two parts:
 
 Appointments and tasks hidden in Signal and WhatsApp chats and in email become calendar entries, after the user approves them. Built: suggestions, approval, task placement, Signal and email. Not built yet: WhatsApp.
 
-- **Reading:** Signal and WhatsApp, as a linked device, and email (Proton Mail through Proton Mail Bridge, or any IMAP server), read-only: never sends, never marks mail as read.
+- **Reading:** Signal and WhatsApp, as a linked device, and email (Proton Mail through Proton Mail Bridge, or any IMAP server), read-only: never writes into the chats it reads, never marks mail as read.
   - All chats, group chats included.
   - Messages the user sends count too ("ok, Thursday 3pm" is often the user's own reply): from the phone, and for email the Sent folder.
   - Email: Inbox and Sent; each email thread is one chat. From newsletters and shop mail (with `List-Unsubscribe`) only what the user bought, booked or signed up for is suggested, not ads. Quoted earlier messages are cut off, attachments aren't read.
@@ -31,6 +31,7 @@ Appointments and tasks hidden in Signal and WhatsApp chats and in email become c
 - **Suggestions:** a chat is looked at once it has been quiet for about 2 minutes. An AI model reads its recent messages and suggests appointments and tasks, each with the message it came from.
   - Suggestions are **not in any calendar** until approved.
   - Each new suggestion sends one push ("Suggested from Signal (Anna): Dentist Thu 15:00"); tapping it opens the web UI.
+  - Optionally each suggestion is also posted in a Signal group of the user's (e.g. "Kalender"), with the source message. Reacting 👍 (or replying "ja") approves it with the proposed time, 👎 (or "nein") rejects it; the server answers what it did ("✅ Added: Zahnarzt, Thu 10 Dec 15:00") or why it couldn't, with an error code. Only the user's own answers count. Event alarms are posted there too.
   - The web UI lists open suggestions with the source message. Title and time can be changed before approving. Approve or Reject.
   - Suggestions are never repeated: rejecting one, or deleting the approved entry later, is final for that message.
   - A later message that changes something ("let's do 4 instead") updates the open suggestion, or, if it was already approved, becomes a new suggestion to move the entry.

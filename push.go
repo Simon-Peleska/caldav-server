@@ -384,6 +384,9 @@ func (s *server) notifyDue(ctx context.Context, now time.Time) {
 		log.Printf("E-PUSH-DUE-USERS-ROWS reading users with devices: %v", err)
 		return
 	}
+	if s.msg != nil && s.msg.notifyGroup != "" && !slices.Contains(users, s.msg.user) {
+		users = append(users, s.msg.user)
+	}
 
 	type due struct {
 		cal, name string
@@ -417,6 +420,7 @@ func (s *server) notifyDue(ctx context.Context, now time.Time) {
 			log.Printf("E-PUSH-DUE-EVENTS-ROWS reading %s's events: %v", user, err)
 		}
 
+		var signalAlarms []string
 		for _, d := range dues {
 			// Marked before sending: an alarm is sent at most once, and a
 			// failed send is recorded on the device rather than retried.
@@ -435,6 +439,13 @@ func (s *server) notifyDue(ctx context.Context, now time.Time) {
 			if _, err := s.sendToUser(ctx, user, "", d.msg); err != nil {
 				log.Printf("E-PUSH-DUE-DEVICES reading %s's devices: %v", user, err)
 			}
+			if s.msg != nil && user == s.msg.user {
+				signalAlarms = append(signalAlarms, "⏰ "+d.msg.Title+"\n"+d.msg.Body)
+			}
+		}
+		// After the pushes: a slow signal-cli must not hold them up.
+		for _, text := range signalAlarms {
+			s.notifyOnSignal(ctx, "alarm", text)
 		}
 	}
 
