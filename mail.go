@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -18,7 +19,10 @@ import (
 	"log"
 	"mime"
 	"net"
+	"net/http"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,7 +43,7 @@ CREATE TABLE IF NOT EXISTS mail_state (
 
 const (
 	mailEvery  = time.Minute
-	mailMaxNew = 50 // messages per mailbox and check, at most
+	mailMaxNew = 50 // messages per mailbox and check, at most; also the catch-up's fetch size
 	// Only the start of each message is fetched: the text comes before the
 	// attachments, and 50 whole messages could be gigabytes.
 	mailMaxBytes = 256 << 10
@@ -61,15 +65,15 @@ func (s *server) mailLoop() {
 	}
 }
 
-// checkMail logs in, stores what is new in each mailbox and logs out.
-func (s *server) checkMail(ctx context.Context) (string, error) {
+// loginMail connects and logs in. Whatever happens, the connection is gone
+// after the deadline: a hanging server must not stop the loop for good.
+func (s *server) loginMail(deadline time.Duration) (*imapclient.Client, string, error) {
 	addr := s.msg.mailIMAP
 	conn, err := net.DialTimeout("tcp", addr, 30*time.Second)
 	if err != nil {
-		return "E-MAIL-CONNECT", fmt.Errorf("the IMAP server is not reachable at %s: %w", addr, err)
+		return nil, "E-MAIL-CONNECT", fmt.Errorf("the IMAP server is not reachable at %s: %w", addr, err)
 	}
-	// A hanging server must not stop the loop for good.
-	conn.SetDeadline(time.Now().Add(5 * time.Minute))
+	conn.SetDeadline(time.Now().Add(deadline))
 	host, _, _ := net.SplitHostPort(addr)
 	ip := net.ParseIP(host)
 	// Proton Mail Bridge only listens on loopback, with a self-signed certificate.
@@ -80,12 +84,22 @@ func (s *server) checkMail(ctx context.Context) (string, error) {
 	})
 	if err != nil {
 		conn.Close()
-		return "E-MAIL-CONNECT", fmt.Errorf("starting TLS with %s: %w", addr, err)
+		return nil, "E-MAIL-CONNECT", fmt.Errorf("starting TLS with %s: %w", addr, err)
+	}
+	if err := c.Login(s.msg.mailUser, s.msg.mailPass).Wait(); err != nil {
+		c.Close()
+		return nil, "E-MAIL-LOGIN", fmt.Errorf("logging in to %s as %s: %w", addr, s.msg.mailUser, err)
+	}
+	return c, "", nil
+}
+
+// checkMail logs in, stores what is new in each mailbox and logs out.
+func (s *server) checkMail(ctx context.Context) (string, error) {
+	c, code, err := s.loginMail(5 * time.Minute)
+	if err != nil {
+		return code, err
 	}
 	defer c.Close()
-	if err := c.Login(s.msg.mailUser, s.msg.mailPass).Wait(); err != nil {
-		return "E-MAIL-LOGIN", fmt.Errorf("logging in to %s as %s: %w", addr, s.msg.mailUser, err)
-	}
 	s.msg.mail.ok()
 	// A missing Sent folder must not stop the inbox from being read.
 	for _, mb := range mailboxes {
@@ -135,10 +149,26 @@ func (s *server) checkMailbox(ctx context.Context, c *imapclient.Client, mailbox
 	}
 	var uids imap.UIDSet
 	uids.AddRange(from, sel.UIDNext-1)
+	// Mail moved back into the inbox, or still arriving from Bridge's first
+	// sync, has a new UID but isn't new.
+	msgs, code, err := s.fetchMail(c, mailbox, fromMe, uids, time.Now().Add(-msgKeep))
+	if err != nil {
+		return code, err
+	}
+	if code, err := s.storeMail(ctx, msgs); err != nil {
+		return code, err
+	}
+	return s.saveMailState(ctx, mailbox, sel.UIDValidity, sel.UIDNext)
+}
+
+// fetchMail fetches the given messages of the selected mailbox and returns
+// those worth reading that were sent after oldest.
+func (s *server) fetchMail(c *imapclient.Client, mailbox string, fromMe bool, uids imap.UIDSet, oldest time.Time) ([]chatMessage, string, error) {
 	bufs, err := c.Fetch(uids, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{{Peek: true, Partial: &imap.SectionPartial{Size: mailMaxBytes}}}}).Collect()
 	if err != nil {
-		return "E-MAIL-FETCH", fmt.Errorf("fetching %s %d:%d: %w", mailbox, from, sel.UIDNext-1, err)
+		return nil, "E-MAIL-FETCH", fmt.Errorf("fetching %s %v: %w", mailbox, uids, err)
 	}
+	var msgs []chatMessage
 	for _, buf := range bufs {
 		if len(buf.BodySection) == 0 {
 			log.Printf("mail: %s UID %d came without a body, skipped", mailbox, buf.UID)
@@ -151,22 +181,114 @@ func (s *server) checkMailbox(ctx context.Context, c *imapclient.Client, mailbox
 			s.msg.mail.set(func(st *sourceStatus) { st.err, st.errAt = "E-MAIL-PARSE "+err.Error(), time.Now() })
 			continue
 		}
-		// Mail moved back into the inbox, or still arriving from Bridge's first
-		// sync, has a new UID but isn't new.
-		if skip == "" && m.At.Before(time.Now().Add(-msgKeep)) {
-			skip = "older than " + msgKeep.String()
+		if skip == "" && m.At.Before(oldest) {
+			skip = "sent before " + oldest.Format(time.DateTime)
 		}
 		if skip != "" {
 			log.Printf("mail: %s UID %d skipped: %s", mailbox, buf.UID, skip)
 			continue
 		}
+		msgs = append(msgs, m)
+	}
+	return msgs, "", nil
+}
+
+func (s *server) storeMail(ctx context.Context, msgs []chatMessage) (string, error) {
+	for _, m := range msgs {
 		s.msg.mail.set(func(st *sourceStatus) { st.lastMessage = time.Now() })
 		if err := s.storeMessage(ctx, m); err != nil {
-			return "E-MAIL-STORE", fmt.Errorf("storing %s UID %d: %w", mailbox, buf.UID, err)
+			return "E-MAIL-STORE", fmt.Errorf("storing %s from %s: %w", m.ID, m.Sender, err)
 		}
 		log.Printf("mail: message in %q (%d chars)", m.ChatName, len(m.Text))
 	}
-	return s.saveMailState(ctx, mailbox, sel.UIDValidity, sel.UIDNext)
+	return "", nil
+}
+
+// catchUpMail reads the mail of the last days once, for a start with mail that
+// came before email was set up. Mail it stored already is not stored again.
+func (s *server) catchUpMail(ctx context.Context, days int) (string, error) {
+	// The deadline is for the whole catch-up: a few hundred mails take Bridge
+	// minutes, not half an hour.
+	c, code, err := s.loginMail(30 * time.Minute)
+	if err != nil {
+		return code, err
+	}
+	defer c.Close()
+	since := time.Now().AddDate(0, 0, -days)
+	var all []chatMessage
+	for _, mb := range mailboxes {
+		msgs, code, err := s.catchUpMailbox(c, mb.name, mb.fromMe, since)
+		if err != nil {
+			log.Printf("%s mail: catching up: %v", code, err)
+			s.msg.mail.set(func(st *sourceStatus) { st.err, st.errAt = code+" catch-up: "+err.Error(), time.Now() })
+		}
+		all = append(all, msgs...)
+	}
+	// Stored together at the end, so the model doesn't read a thread in two
+	// halves, and oldest first, so the newest are what chatMessages picks.
+	slices.SortStableFunc(all, func(a, b chatMessage) int { return a.At.Compare(b.At) })
+	if code, err := s.storeMail(ctx, all); err != nil {
+		return code, err
+	}
+	if err := c.Logout().Wait(); err != nil {
+		log.Printf("mail: logout: %v", err)
+	}
+	log.Printf("mail: caught up on the last %d days: %d messages", days, len(all))
+	return "", nil
+}
+
+func (s *server) catchUpMailbox(c *imapclient.Client, mailbox string, fromMe bool, since time.Time) ([]chatMessage, string, error) {
+	if _, err := c.Select(mailbox, &imap.SelectOptions{ReadOnly: true}).Wait(); err != nil {
+		return nil, "E-MAIL-CATCHUP-SELECT", fmt.Errorf("opening %s: %w", mailbox, err)
+	}
+	// SENTSINCE goes by the Date header, like the check in fetchMail.
+	found, err := c.UIDSearch(&imap.SearchCriteria{SentSince: since}, nil).Wait()
+	if err != nil {
+		return nil, "E-MAIL-CATCHUP-SEARCH", fmt.Errorf("searching %s for mail since %s: %w", mailbox, since.Format(time.DateOnly), err)
+	}
+	uids := found.AllUIDs()
+	log.Printf("mail: catching up on %d messages in %s since %s", len(uids), mailbox, since.Format(time.DateOnly))
+	var all []chatMessage
+	for len(uids) > 0 {
+		n := min(len(uids), mailMaxNew)
+		msgs, code, err := s.fetchMail(c, mailbox, fromMe, imap.UIDSetNum(uids[:n]...), since)
+		if err != nil {
+			return all, code, err
+		}
+		all = append(all, msgs...)
+		uids = uids[n:]
+	}
+	return all, "", nil
+}
+
+// apiMailCatchUp starts catchUpMail; it takes minutes, so the answer comes
+// before it is done and the log tells how it went.
+func (s *server) apiMailCatchUp(w http.ResponseWriter, r *http.Request, user string) {
+	if s.msg == nil || s.msg.mail == nil || user != s.msg.user {
+		apiError(w, http.StatusNotFound, "E-MAIL-CATCHUP-OFF", errors.New("email is not set up for this user"))
+		return
+	}
+	days, err := strconv.Atoi(r.FormValue("days"))
+	if err != nil || days < 1 || days > 31 {
+		apiError(w, http.StatusBadRequest, "E-MAIL-CATCHUP-DAYS", fmt.Errorf("days must be a number from 1 to 31, not %q", r.FormValue("days")))
+		return
+	}
+	// Each run is a full scan that Bridge has to decrypt; one at a time.
+	if !s.msg.mailCatchingUp.CompareAndSwap(false, true) {
+		apiError(w, http.StatusConflict, "E-MAIL-CATCHUP-RUNNING", errors.New("a catch-up is running already; the log shows when it is done"))
+		return
+	}
+	log.Printf("api %s: catch up on %d days of mail", user, days)
+	go func() {
+		defer s.msg.mailCatchingUp.Store(false)
+		if code, err := s.catchUpMail(context.Background(), days); err != nil {
+			log.Printf("%s mail: catching up: %v", code, err)
+			s.msg.mail.set(func(st *sourceStatus) { st.err, st.errAt = code+" catch-up: "+err.Error(), time.Now() })
+		}
+	}()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "catching up; see the log"})
 }
 
 func (s *server) saveMailState(ctx context.Context, mailbox string, validity uint32, next imap.UID) (string, error) {

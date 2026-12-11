@@ -32,4 +32,5 @@
 - **Bridge's password also works for its SMTP** (`127.0.0.1:1025`): whoever can read `MAIL_PASSWORD` can send mail as the user. Keep the env file root-only.
 - **Some booking and shop systems put `List-Unsubscribe` on every mail**, confirmations included, and those are skipped as newsletters. If appointment confirmations go missing, this filter is the first suspect.
 - **The Sent folder must be called `Sent`** (Bridge's name). Gmail's `[Gmail]/Sent Mail` or Outlook's `Sent Items` give `E-MAIL-SELECT` every minute. The inbox is still read, but the user's own replies are missing from the threads.
+- **A mail catch-up queues up the model.** Every thread it finds is one model call, made one after the other, so new Signal chats wait behind them, and each suggestion sends its own push. Keep `days` small (14 is a few hundred mails at most).
 - Dev shell: `go build` with VCS stamping fails outside the repo (e.g. scratch dirs) — use `-buildvcs=false` there.

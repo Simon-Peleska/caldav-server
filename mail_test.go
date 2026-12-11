@@ -388,6 +388,111 @@ func TestMailWithoutSentStillReadsInbox(t *testing.T) {
 	}
 }
 
+func TestMailCatchUpReadsTheLastDays(t *testing.T) {
+	s, ts, _ := newMsgTestServer(t)
+	user := fakeBridge(t, s)
+	date := func(days int) string { return time.Now().AddDate(0, 0, -days).Format(time.RFC1123Z) }
+	deliver(t, user, "INBOX", "\nMessage-ID: <ten@example.com>\nFrom: a@example.com\nSubject: x\nDate: "+date(10)+"\n\nKonzert am 20.\n")
+	deliver(t, user, "INBOX", "\nMessage-ID: <twenty@example.com>\nFrom: a@example.com\nSubject: y\nDate: "+date(20)+"\n\nzu alt\n")
+	deliver(t, user, "Sent", "\nMessage-ID: <mine@example.com>\nIn-Reply-To: <ten@example.com>\nFrom: me@proton.me\nSubject: Re: x\nDate: "+date(9)+"\n\nIch komme mit.\n")
+	checkMailOK(t, s)
+	if got := storedMail(t, s); len(got) != 0 {
+		t.Fatalf("the first check stored %v, want nothing", got)
+	}
+	for range 2 {
+		if code, err := s.catchUpMail(context.Background(), 14); err != nil {
+			t.Fatalf("catchUpMail: %s %v", code, err)
+		}
+	}
+	got := storedMail(t, s)
+	if len(got) != 2 || got["Konzert am 20."] != "ten@example.com" || got["Ich komme mit."] != "ten@example.com" {
+		t.Errorf("stored %v, want the two mails of the last 14 days, once", got)
+	}
+	var order []string
+	rows, err := s.db.Query(`SELECT text FROM chat_messages WHERE chat = 'ten@example.com' ORDER BY received`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		order = append(order, text)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	if !slices.Equal(order, []string{"Konzert am 20.", "Ich komme mit."}) {
+		t.Errorf("thread stored in the order %q, want the reply from Sent after the mail it answers", order)
+	}
+	for _, days := range []string{"", "0", "32", "x"} {
+		r := do(t, ts, "alice", "POST", "/~/api/mail/catch-up?days="+days, "")
+		if r.status != 400 || !strings.Contains(r.body, "E-MAIL-CATCHUP-DAYS") {
+			t.Errorf("days=%q: %d %s", days, r.status, r.body)
+		}
+	}
+	if r := do(t, ts, "bob", "POST", "/~/api/mail/catch-up?days=14", ""); r.status != 404 || !strings.Contains(r.body, "E-MAIL-CATCHUP-OFF") {
+		t.Errorf("another user: %d %s", r.status, r.body)
+	}
+}
+
+// The loop stored the reply before the catch-up stored the mail it answers;
+// the model still reads them oldest first.
+func TestMailCatchUpAfterTheReplyKeepsTheOrder(t *testing.T) {
+	s, _, model := newMsgTestServer(t)
+	user := fakeBridge(t, s)
+	deliver(t, user, "INBOX", "\nMessage-ID: <ask@example.com>\nFrom: Anna <a@example.com>\nSubject: Kino\nDate: "+time.Now().AddDate(0, 0, -3).Format(time.RFC1123Z)+"\n\nKino Freitag?\n")
+	checkMailOK(t, s)
+	deliver(t, user, "Sent", "\nMessage-ID: <yes@example.com>\nIn-Reply-To: <ask@example.com>\nFrom: me@proton.me\nSubject: Re: Kino\n\nJa, 20 Uhr.\n")
+	checkMailOK(t, s)
+	if code, err := s.catchUpMail(context.Background(), 14); err != nil {
+		t.Fatalf("catchUpMail: %s %v", code, err)
+	}
+	s.processChats(context.Background(), time.Now().Add(3*time.Minute))
+	calls := model.calls()
+	if len(calls) != 1 {
+		t.Fatalf("model called %d times, want 1", len(calls))
+	}
+	ask, yes := strings.Index(calls[0], "Kino Freitag?"), strings.Index(calls[0], "Ja, 20 Uhr.")
+	if ask < 0 || yes < 0 || ask > yes {
+		t.Errorf("prompt not oldest first:\n%s", calls[0])
+	}
+}
+
+func TestMailCatchUpThroughTheAPI(t *testing.T) {
+	s, ts, _ := newMsgTestServer(t)
+	user := fakeBridge(t, s)
+	if err := user.Delete("Sent"); err != nil {
+		t.Fatal(err)
+	}
+	checkMailOK(t, s)
+	deliver(t, user, "INBOX", "\nMessage-ID: <old@example.com>\nFrom: a@example.com\nSubject: x\nDate: "+time.Now().AddDate(0, 0, -5).Format(time.RFC1123Z)+"\n\nLesung Samstag\n")
+
+	s.msg.mailCatchingUp.Store(true)
+	if r := do(t, ts, "alice", "POST", "/~/api/mail/catch-up?days=14", ""); r.status != 409 || !strings.Contains(r.body, "E-MAIL-CATCHUP-RUNNING") {
+		t.Errorf("while one runs: %d %s", r.status, r.body)
+	}
+	s.msg.mailCatchingUp.Store(false)
+
+	if r := do(t, ts, "alice", "POST", "/~/api/mail/catch-up?days=14", ""); r.status != 202 {
+		t.Fatalf("catch-up: %d %s", r.status, r.body)
+	}
+	for deadline := time.Now().Add(5 * time.Second); s.msg.mailCatchingUp.Load(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the catch-up didn't finish")
+		}
+	}
+	if got := storedMail(t, s); got["Lesung Samstag"] == "" {
+		t.Errorf("stored %v, want the inbox mail even without a Sent folder", got)
+	}
+	page := do(t, ts, "alice", "GET", "/~/", "").body
+	if !strings.Contains(page, "E-MAIL-CATCHUP-SELECT catch-up: opening Sent") {
+		t.Errorf("page doesn't show the missing Sent folder:\n%s", page)
+	}
+}
+
 func TestMailWrongPasswordIsShown(t *testing.T) {
 	s, ts, _ := newMsgTestServer(t)
 	fakeBridge(t, s)

@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -101,6 +102,7 @@ type msgConfig struct {
 	mailIMAP           string        // host:port of an IMAP server (Proton Mail Bridge); "" = no email
 	mailUser, mailPass string
 	mail               *sourceStatus // nil without email
+	mailCatchingUp     atomic.Bool
 }
 
 func loadMsgConfig() (*msgConfig, error) {
@@ -439,6 +441,9 @@ func (s *server) chatMessages(ctx context.Context, c chatState) ([]promptMessage
 		msgs = append(msgs, m)
 	}
 	slices.Reverse(msgs)
+	// Picked by when they were stored, shown by when they were sent: a mail
+	// catch-up stores old mail after newer replies.
+	slices.SortStableFunc(msgs, func(a, b promptMessage) int { return a.at.Compare(b.at) })
 	for i := range msgs {
 		msgs[i].n = i + 1
 	}

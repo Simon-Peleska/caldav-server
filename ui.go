@@ -97,6 +97,8 @@ func (s *server) ui(w http.ResponseWriter, r *http.Request, user string) {
 		pushLog(w, r, user)
 	case "POST /~/api/notify":
 		s.apiNotify(w, r, user)
+	case "POST /~/api/mail/catch-up":
+		s.apiMailCatchUp(w, r, user)
 	default:
 		http.NotFound(w, r)
 	}
