@@ -25,7 +25,7 @@ Appointments and tasks hidden in Signal and WhatsApp chats and in email become c
 - **Reading:** Signal and WhatsApp, as a linked device, and email (Proton Mail through Proton Mail Bridge, or any IMAP server), read-only: never sends, never marks mail as read.
   - All chats, group chats included.
   - Messages the user sends count too ("ok, Thursday 3pm" is often the user's own reply): from the phone, and for email the Sent folder.
-  - Email: Inbox and Sent; each email thread is one chat. Newsletters (mail with `List-Unsubscribe`) are skipped. Quoted earlier messages are cut off, attachments aren't read.
+  - Email: Inbox and Sent; each email thread is one chat. From newsletters and shop mail (with `List-Unsubscribe`) only what the user bought, booked or signed up for is suggested, not ads. Quoted earlier messages are cut off, attachments aren't read.
   - Only messages from the moment of linking on are seen. Signal misses those that arrive while the server is down (restarts take seconds); email catches up on the last 50 per folder. Older email can be read once on request (`POST /~/api/mail/catch-up?days=14`), to start with what came before email was set up; earlier Signal messages can't, since Signal doesn't give a linked device its history.
   - Signal can share its link with other tools on the same machine (the server's daily-check sends its reports through it).
 - **Suggestions:** a chat is looked at once it has been quiet for about 2 minutes. An AI model reads its recent messages and suggests appointments and tasks, each with the message it came from.

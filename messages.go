@@ -494,6 +494,8 @@ Suggest:
 
 Only suggest what was agreed on or clearly stated. Not vague ideas ("we should meet sometime"), not plans the user isn't part of, not things already past, not questions still open.
 
+Senders marked "(mailing list)" are shops, services, newsletters or club lists. Only suggest from them what the user bought, booked or signed up for (a ticket, an order, a reservation, an appointment) or, on a club list, what members are clearly expected at; never what is advertised.
+
 Messages are numbered. Messages marked NEW have not been read before; older ones are only context. source_message must be the number of the NEW message the suggestion comes from (where it was agreed or confirmed).
 
 Earlier suggestions from this chat are listed with an id. If a NEW message changes one of them (other time, place, title), give the complete changed item and set "replaces" to its id. Never repeat an earlier suggestion unchanged. Otherwise "replaces" is "".

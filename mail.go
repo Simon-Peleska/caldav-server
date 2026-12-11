@@ -304,16 +304,13 @@ func (s *server) saveMailState(ctx context.Context, mailbox string, validity uin
 }
 
 // mailMessage turns a raw email into a chat message. skip says why a message
-// is not worth reading (newsletters, no text).
+// is not worth reading (no text).
 func mailMessage(raw []byte, fromMe bool) (m chatMessage, skip string, err error) {
 	r, err := mail.CreateReader(bytes.NewReader(raw))
 	if err != nil {
 		return m, "", err
 	}
 	h := r.Header
-	if h.Get("List-Unsubscribe") != "" {
-		return m, "newsletter (List-Unsubscribe)", nil
-	}
 	m = chatMessage{Source: "mail", FromMe: fromMe}
 	m.ID, _ = h.MessageID()
 	refs, _ := h.MsgIDList("References")
@@ -373,6 +370,11 @@ func mailMessage(raw []byte, fromMe bool) (m chatMessage, skip string, err error
 	m.Text = truncate(stripQuotes(cmp.Or(plain, htmlText)), msgMaxText)
 	if strings.TrimSpace(m.Text) == "" {
 		return m, "no text", nil
+	}
+	// Ticket shops and booking systems send their confirmations through the
+	// same list as their ads; the model tells them apart.
+	if h.Get("List-Unsubscribe") != "" {
+		m.Sender += " (mailing list)"
 	}
 	return m, "", nil
 }

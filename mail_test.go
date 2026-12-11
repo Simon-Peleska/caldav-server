@@ -131,16 +131,17 @@ Nur am Freitag: alles billiger.
 
 	var n int
 	_ = s.db.QueryRow(`SELECT count(*) FROM chat_messages WHERE user = 'alice' AND source = 'mail'`).Scan(&n)
-	if n != 3 {
-		t.Errorf("%d emails stored, want 3 (not the old one, not the newsletter)", n)
+	if n != 4 {
+		t.Errorf("%d emails stored, want 4 (not the old one)", n)
 	}
 	s.processChats(context.Background(), time.Now().Add(3*time.Minute))
 	calls := model.calls()
-	if len(calls) != 2 {
-		t.Fatalf("model called %d times, want 2 (the Abendessen thread, the Autohaus mail)", len(calls))
+	if len(calls) != 3 {
+		t.Fatalf("model called %d times, want 3 (the Abendessen thread, the Autohaus mail, the newsletter)", len(calls))
 	}
 	prompts := strings.Join(calls, "\n----\n")
 	for _, want := range []string{
+		"Shop (mailing list): Nur am Freitag: alles billiger.",
 		`Chat: "Abendessen Freitag" on Email`, "Anna: Hast du Freitag um 19 Uhr Zeit?", "me (the user): Ja, passt.",
 		`Chat: "Ihr Auto ist fertig" on Email`, "Autohaus Huber: Abholung ab Dienstag 8 Uhr & bis 18 Uhr.",
 	} {
@@ -148,7 +149,7 @@ Nur am Freitag: alles billiger.
 			t.Errorf("prompts lack %q:\n%s", want, prompts)
 		}
 	}
-	for _, unwanted := range []string{"1999", "ganz alter Text", "schrieb", "> Hast", "color", "billiger"} {
+	for _, unwanted := range []string{"1999", "ganz alter Text", "schrieb", "> Hast", "color"} {
 		if strings.Contains(prompts, unwanted) {
 			t.Errorf("prompts contain %q:\n%s", unwanted, prompts)
 		}
