@@ -101,6 +101,10 @@ func main() {
 	if s.msg != nil {
 		log.Printf("msg: suggestions on for %s, model %s at %s", s.msg.user, s.msg.model, s.msg.url)
 		go s.msgLoop()
+		if s.msg.signal != nil {
+			log.Printf("signal: reading messages from signal-cli at %s", s.msg.signalSocket)
+			go s.signalLoop()
+		}
 	}
 	srv := &http.Server{
 		Addr:              addr,

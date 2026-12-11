@@ -720,7 +720,8 @@ button.secondary { font: inherit; font-size: .85rem; background: var(--accent-so
 .device button.remove { font: inherit; line-height: 1; background: none; border: 0; border-radius: 6px; color: var(--muted); padding: .3rem .45rem; cursor: pointer; }
 .device button.remove:hover, .device button.remove:focus-visible { background: var(--danger-soft); color: var(--danger); }
 .suggestions h2 { font-size: .95rem; margin: 0 0 .5rem; }
-.suggestions:has(form, .msg-error) { margin-bottom: 2rem; }
+.suggestions:has(form, .msg-error, .msg-status) { margin-bottom: 2rem; }
+.msg-status { color: var(--muted); font-size: .8rem; margin: .4rem 0 0; overflow-wrap: anywhere; }
 form.suggestion { display: grid; gap: .6rem; margin-bottom: .6rem; border-color: var(--accent); }
 form.suggestion p { margin: 0; }
 form.suggestion .context { font-size: .85rem; overflow-wrap: anywhere; }

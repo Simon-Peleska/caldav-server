@@ -24,4 +24,7 @@
 - **Alarms use the server's time zone** for floating times, and all-day events alarm at 09:00. Repeating events only alarm for their first occurrence.
 - **Suggestion times use the server's time zone** too: the model gets "now" in it and its answers are read as floating local times. Run the server with `TZ` set to the user's zone.
 - **The model's JSON is never trusted.** Whether a Hetzner model actually enforces `json_schema` is unverified, so `askModel` strips code fences and `checkItem` re-checks every field; a non-JSON answer counts as a failed attempt (`E-MSG-LLM-JSON`).
+- **One signal-cli per Signal account.** A second `signal-cli -a …` on the same config (a `send` from a script, say) waits for the daemon's lock. Send through the daemon's socket instead (JSON-RPC `send`, one JSON object per line). A short-lived client may close its write side right after the request: the daemon still answers before closing, but the connection also gets every received message, so match the answer by `id`.
+- **Unix socket paths are limited to 108 bytes.** Tests put the fake signal-cli socket in `t.TempDir()`; a very long `TMPDIR` breaks them with "bind: invalid argument".
+- **Signal's own sends don't come back.** Messages the linked signal-cli itself sends (daily-check reports) are not delivered to it again, so they never reach the suggestions; messages sent from the phone do (`syncMessage.sentMessage`).
 - Dev shell: `go build` with VCS stamping fails outside the repo (e.g. scratch dirs) — use `-buildvcs=false` there.

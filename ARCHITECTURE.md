@@ -33,11 +33,11 @@ Notifications go out over standard Web Push with no extra dependency: VAPID (RFC
 
 ## Messages (`messages.go`)
 
-What it must do is in `SPECIFICATION.md`. Built: storing messages, the model, suggestions and approval. Not built yet: the sources (`signal.go` via signal-cli, then `whatsapp.go` via whatsmeow), which only have to call `storeMessage`. It lives in the server so approval can write straight into `objects` and pushes reuse `sendToUser`; a separate program would need its own CalDAV client and a way through the proxy's auth. One user per server (`MSG_USER`); the feature is off when it's unset.
+What it must do is in `SPECIFICATION.md`. Built: storing messages, the model, suggestions, approval and Signal (`signal.go`). Not built yet: WhatsApp (`whatsapp.go` via whatsmeow), which only has to call `storeMessage`. It lives in the server so approval can write straight into `objects` and pushes reuse `sendToUser`; a separate program would need its own CalDAV client and a way through the proxy's auth. One user per server (`MSG_USER`); the feature is off when it's unset.
 
 ```
- signal-cli daemon --http ──SSE──▶ signal.go ─┐   (not built)
- whatsmeow (in-process)  ───────▶ whatsapp.go ┤   (not built)
+ signal-cli daemon --socket ─JSON lines─▶ signal.go ─┐
+ whatsmeow (in-process)  ─────────▶ whatsapp.go ┤   (not built)
                                               ▼ storeMessage
                                chat_messages (7 days)
                                               │ msgLoop, every 30 s:
@@ -51,6 +51,15 @@ What it must do is in `SPECIFICATION.md`. Built: storing messages, the model, su
                                               ▼
                                    VEVENT in `calendar`
 ```
+
+### Signal (`signal.go`)
+
+- signal-cli runs as its own daemon, linked to the user's account as a device; the server connects to its Unix socket (`SIGNAL_SOCKET`) and reads JSON-RPC lines. With `--receive-mode on-start` the daemon receives all the time and sends every message to each connection as a `receive` notification, so the server only listens and never calls a method. A Unix socket rather than `--http`: a localhost port would let every local process read and send the user's messages; the socket's group decides who can.
+- The daemon is the one process using the account, so other users of the same link (on server-1, `daily-check-notify` sends through the same socket) don't fight over signal-cli's lock.
+- `signalMessage` maps an envelope to a `chatMessage`: incoming `dataMessage`, `editMessage` (stored as a new message, "(edited) …"), and `syncMessage.sentMessage` (what the user sent from the phone, `from_me`). Chat = `group:<groupId>` or the other side's UUID; message id = sender UUID + Signal timestamp, so a re-delivery is a duplicate. Envelopes without text (receipts, typing, reactions, pictures alone) are skipped; attachments aren't downloaded.
+- Chat names: groups by group name; one-to-one chats by the other side's profile name, which only their own messages carry. The user's messages therefore only name a chat that has no name yet (with the number), never rename one; for groups that means a rename shows once someone else writes.
+- `signalLoop` reconnects after 1 s, doubling to 1 min (reset after a connection that lasted a minute). Its status (connected since, last message, last error with code `E-SIGNAL-…`) is in memory and shown under the suggestions. Connection changes and errors are part of the poll version so the page follows them; the last-message time is not, as a re-render on every chat message would wipe a suggestion the user is editing.
+- Messages that arrive while the server is down are missed: the daemon has already taken them from Signal. `--receive-mode manual` would keep them queued, but then nothing keeps the linked device alive while the server is down, and the deploy-time gap is seconds.
 
 ### Data
 

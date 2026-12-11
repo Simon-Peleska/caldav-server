@@ -20,12 +20,13 @@ It has two parts:
 
 ## Messages (partly built)
 
-Appointments and tasks hidden in Signal and WhatsApp chats become calendar entries, after the user approves them. Built: suggestions, approval and task placement. Not built yet: the Signal and WhatsApp connections and their status.
+Appointments and tasks hidden in Signal and WhatsApp chats become calendar entries, after the user approves them. Built: suggestions, approval, task placement and Signal. Not built yet: WhatsApp.
 
 - **Reading:** Signal and WhatsApp, as a linked device, read-only (never sends). Signal first, WhatsApp second.
   - All chats, group chats included.
   - Messages the user sends from the phone count too ("ok, Thursday 3pm" is often the user's own reply).
-  - Only messages from the moment of linking on are seen.
+  - Only messages from the moment of linking on are seen, and none that arrive while the server is down (restarts take seconds).
+  - Signal can share its link with other tools on the same machine (the server's daily-check sends its reports through it).
 - **Suggestions:** a chat is looked at once it has been quiet for about 2 minutes. An AI model reads its recent messages and suggests appointments and tasks, each with the message it came from.
   - Suggestions are **not in any calendar** until approved.
   - Each new suggestion sends one push ("Suggested from Signal (Anna): Dentist Thu 15:00"); tapping it opens the web UI.

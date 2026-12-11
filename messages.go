@@ -95,6 +95,8 @@ type msgConfig struct {
 	minConfidence      float64
 	hoursFrom, hoursTo time.Duration // task hours, as offsets from midnight
 	client             *http.Client
+	signalSocket       string        // signal-cli's JSON-RPC socket; "" = no Signal
+	signal             *signalStatus // nil without Signal
 }
 
 func loadMsgConfig() (*msgConfig, error) {
@@ -107,6 +109,9 @@ func loadMsgConfig() (*msgConfig, error) {
 		url:    strings.TrimRight(env("INFERENCE_URL", "https://inference.hetzner.com/v1"), "/"),
 		model:  env("INFERENCE_MODEL", "zai-org/GLM-5.3-Flash"),
 		client: &http.Client{Timeout: 90 * time.Second},
+	}
+	if c.signalSocket = os.Getenv("SIGNAL_SOCKET"); c.signalSocket != "" {
+		c.signal = &signalStatus{since: time.Now()}
 	}
 	tokenFile := os.Getenv("INFERENCE_TOKEN_FILE")
 	if tokenFile == "" {
@@ -828,6 +833,8 @@ type suggestionsView struct {
 	Enabled bool
 	Items   []suggestionView
 	Errors  []string
+	Status  string // the Signal connection
+	Down    bool   // Status is a problem
 	PollURL string
 	OOB     bool
 }
@@ -845,6 +852,9 @@ func (s *server) loadSuggestionsView(ctx context.Context, user string, now time.
 		return v, err
 	}
 	v.PollURL = "/~/suggestions?v=" + version
+	if s.msg.signal != nil {
+		v.Status, v.Down = s.msg.signal.line()
+	}
 	open, err := s.loadSuggestions(ctx, `state = 'open' ORDER BY created`)
 	if err != nil {
 		return v, err
@@ -918,6 +928,9 @@ func (s *server) suggestionsVersion(ctx context.Context) (string, error) {
 		return "", err
 	}
 	version := fmt.Sprintf("%d-%d-%d-%d", count, updated, failing, errorAt)
+	if s.msg.signal != nil {
+		version += "-" + s.msg.signal.version()
+	}
 	return version, nil
 }
 
@@ -1117,6 +1130,7 @@ var _ = template.Must(uiTemplates.Parse(`
 <div class="actions"><button type="button" class="secondary" hx-post="/~/suggestions/reject?uid={{.UID}}" hx-target="#suggestions" hx-swap="outerHTML">Reject</button><button class="primary">Approve</button></div>
 </form>{{end}}{{end}}
 {{range .Errors}}<p class="msg-error">{{.}}</p>{{end}}
+{{if .Status}}<p class="msg-status{{if .Down}} msg-error{{end}}">{{.Status}}</p>{{end}}
 </section>{{end}}{{end}}
 `))
 
