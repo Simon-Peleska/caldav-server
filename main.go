@@ -105,6 +105,10 @@ func main() {
 			log.Printf("signal: reading messages from signal-cli at %s", s.msg.signalSocket)
 			go s.signalLoop()
 		}
+		if s.msg.mail != nil {
+			log.Printf("mail: checking %s as %s every %s", s.msg.mailIMAP, s.msg.mailUser, mailEvery)
+			go s.mailLoop()
+		}
 	}
 	srv := &http.Server{
 		Addr:              addr,
@@ -134,7 +138,7 @@ func openDB(path string) (*sql.DB, error) {
 	// them around instead of letting database/sql close and reopen them.
 	db.SetMaxOpenConns(8)
 	db.SetMaxIdleConns(8)
-	if _, err := db.Exec(schema + pushSchema + msgSchema); err != nil {
+	if _, err := db.Exec(schema + pushSchema + msgSchema + mailSchema); err != nil {
 		db.Close()
 		return nil, err
 	}

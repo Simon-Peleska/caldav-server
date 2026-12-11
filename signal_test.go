@@ -31,7 +31,7 @@ func fakeSignalCLI(t *testing.T, s *server, lines ...string) {
 		}
 	}()
 	s.msg.signalSocket = path
-	s.msg.signal = &signalStatus{since: time.Now()}
+	s.msg.signal = &sourceStatus{name: "Signal", since: time.Now()}
 }
 
 func receive(envelope string) string {
@@ -111,7 +111,7 @@ func TestSignalMessagesReachTheModel(t *testing.T) {
 
 func TestSignalReceiveErrorsAreShown(t *testing.T) {
 	s, ts, _ := newMsgTestServer(t)
-	s.msg.signal = &signalStatus{connected: true, since: time.Now()}
+	s.msg.signal = &sourceStatus{name: "Signal", connected: true, since: time.Now()}
 	s.handleSignalLine(context.Background(), []byte(`{"jsonrpc":"2.0","method":"receive","params":{"error":{"code":-1,"message":"ProtocolUntrustedIdentityException"},"account":"+43660999"}}`))
 	page := do(t, ts, "alice", "GET", "/~/", "").body
 	if !strings.Contains(page, "Signal: connected since") || !strings.Contains(page, "E-SIGNAL-RECEIVE signal-cli could not receive a message") {
@@ -123,7 +123,7 @@ func TestSignalReceiveErrorsAreShown(t *testing.T) {
 // not make the page poll in a new card.
 func TestSignalMessagesKeepThePollVersion(t *testing.T) {
 	s, _, _ := newMsgTestServer(t)
-	s.msg.signal = &signalStatus{connected: true, since: time.Now()}
+	s.msg.signal = &sourceStatus{name: "Signal", connected: true, since: time.Now()}
 	before, _ := s.suggestionsVersion(context.Background())
 	t0 := time.Now().UnixMilli()
 	s.handleSignalLine(context.Background(), []byte(fromAnna(t0, fmt.Sprintf(`"dataMessage":{"timestamp":%d,"message":"hallo"}`, t0))))
@@ -161,7 +161,7 @@ func TestSignalChatNamesComeFromTheOtherSide(t *testing.T) {
 func TestSignalUnreachable(t *testing.T) {
 	s, ts, _ := newMsgTestServer(t)
 	s.msg.signalSocket = filepath.Join(t.TempDir(), "missing.sock")
-	s.msg.signal = &signalStatus{since: time.Now()}
+	s.msg.signal = &sourceStatus{name: "Signal", since: time.Now()}
 	before, _ := s.suggestionsVersion(context.Background())
 	code, err := s.readSignal(context.Background())
 	if code != "E-SIGNAL-CONNECT" {

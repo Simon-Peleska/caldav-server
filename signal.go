@@ -15,60 +15,8 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
-
-// signalStatus is what the web UI shows about the connection.
-type signalStatus struct {
-	mu          sync.Mutex
-	connected   bool
-	since       time.Time // connected or disconnected since
-	lastMessage time.Time
-	err         string // code and message of the last error
-	errAt       time.Time
-}
-
-func (st *signalStatus) set(f func(st *signalStatus)) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	f(st)
-}
-
-func (st *signalStatus) failed(code string, err error) {
-	st.set(func(st *signalStatus) {
-		if st.connected || st.since.IsZero() {
-			st.since = time.Now()
-		}
-		st.connected = false
-		st.err, st.errAt = code+" "+err.Error(), time.Now()
-	})
-}
-
-// line describes the status for the UI, and whether it is a problem.
-func (st *signalStatus) line() (string, bool) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	text := "Signal: not connected since " + st.since.Format("2 Jan 15:04")
-	if st.connected {
-		text = "Signal: connected since " + st.since.Format("2 Jan 15:04")
-	}
-	if !st.lastMessage.IsZero() {
-		text += " · last message " + st.lastMessage.Format("2 Jan 15:04")
-	}
-	if st.err != "" {
-		text += " · last error " + st.errAt.Format("2 Jan 15:04") + ": " + st.err
-	}
-	return text, !st.connected
-}
-
-// version changes with the connection and errors, but not with every message:
-// a re-render would throw away what the user is typing into a suggestion.
-func (st *signalStatus) version() string {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return fmt.Sprintf("%t-%d-%d", st.connected, st.since.UnixNano(), st.errAt.UnixNano())
-}
 
 func (s *server) signalLoop() {
 	wait := time.Second
@@ -95,7 +43,7 @@ func (s *server) readSignal(ctx context.Context) (string, error) {
 	}
 	defer conn.Close()
 	log.Printf("signal: connected to %s", path)
-	s.msg.signal.set(func(st *signalStatus) { st.connected, st.since = true, time.Now() })
+	s.msg.signal.set(func(st *sourceStatus) { st.connected, st.since = true, time.Now() })
 	r := bufio.NewReaderSize(conn, 64<<10)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -156,7 +104,7 @@ func (s *server) handleSignalLine(ctx context.Context, line []byte) {
 	if note.Params.Error != nil {
 		err := fmt.Errorf("signal-cli could not receive a message: %s", truncate(string(note.Params.Error), 300))
 		log.Printf("E-SIGNAL-RECEIVE signal: %v", err)
-		s.msg.signal.set(func(st *signalStatus) { st.err, st.errAt = "E-SIGNAL-RECEIVE "+err.Error(), time.Now() })
+		s.msg.signal.set(func(st *sourceStatus) { st.err, st.errAt = "E-SIGNAL-RECEIVE "+err.Error(), time.Now() })
 		return
 	}
 	if note.Params.Envelope == nil {
@@ -170,10 +118,10 @@ func (s *server) handleSignalLine(ctx context.Context, line []byte) {
 		log.Printf("E-SIGNAL-NOCHAT signal: a message without sender or group id, skipped")
 		return
 	}
-	s.msg.signal.set(func(st *signalStatus) { st.lastMessage = time.Now() })
+	s.msg.signal.set(func(st *sourceStatus) { st.lastMessage = time.Now() })
 	if err := s.storeMessage(ctx, m); err != nil {
 		log.Printf("E-SIGNAL-STORE signal: storing a message from %s: %v", m.ChatName, err)
-		s.msg.signal.set(func(st *signalStatus) { st.err, st.errAt = "E-SIGNAL-STORE "+err.Error(), time.Now() })
+		s.msg.signal.set(func(st *sourceStatus) { st.err, st.errAt = "E-SIGNAL-STORE "+err.Error(), time.Now() })
 		return
 	}
 	log.Printf("signal: message in %s (%d chars)", m.ChatName, len(m.Text))

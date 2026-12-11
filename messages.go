@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -80,7 +81,7 @@ const (
 	msgKeep      = 7 * 24 * time.Hour // message text is deleted after this
 	msgContext   = 20                 // messages the model sees, at least
 	msgMaxNew    = 60                 // new messages per round, at most
-	msgMaxText   = 1000               // characters per message given to the model
+	msgMaxText   = 3000               // characters per message given to the model
 	msgAttempts  = 3                  // failed model calls before a chat's new messages are skipped
 	msgRetryStep = 5 * time.Minute    // wait after the n-th failure: n × this
 	taskDefault  = 30                 // minutes, when the model gives no estimate
@@ -96,7 +97,10 @@ type msgConfig struct {
 	hoursFrom, hoursTo time.Duration // task hours, as offsets from midnight
 	client             *http.Client
 	signalSocket       string        // signal-cli's JSON-RPC socket; "" = no Signal
-	signal             *signalStatus // nil without Signal
+	signal             *sourceStatus // nil without Signal
+	mailIMAP           string        // host:port of an IMAP server (Proton Mail Bridge); "" = no email
+	mailUser, mailPass string
+	mail               *sourceStatus // nil without email
 }
 
 func loadMsgConfig() (*msgConfig, error) {
@@ -111,7 +115,14 @@ func loadMsgConfig() (*msgConfig, error) {
 		client: &http.Client{Timeout: 90 * time.Second},
 	}
 	if c.signalSocket = os.Getenv("SIGNAL_SOCKET"); c.signalSocket != "" {
-		c.signal = &signalStatus{since: time.Now()}
+		c.signal = &sourceStatus{name: "Signal", since: time.Now()}
+	}
+	if c.mailIMAP = os.Getenv("MAIL_IMAP"); c.mailIMAP != "" {
+		c.mailUser, c.mailPass = os.Getenv("MAIL_USER"), os.Getenv("MAIL_PASSWORD")
+		if c.mailUser == "" || c.mailPass == "" {
+			return nil, errors.New("MAIL_IMAP is set but MAIL_USER or MAIL_PASSWORD is not")
+		}
+		c.mail = &sourceStatus{name: "Email", since: time.Now()}
 	}
 	tokenFile := os.Getenv("INFERENCE_TOKEN_FILE")
 	if tokenFile == "" {
@@ -136,10 +147,85 @@ func loadMsgConfig() (*msgConfig, error) {
 	return c, nil
 }
 
+// ── source status ────────────────────────────────────────────────────────────
+
+// sourceStatus is what the web UI shows about a message source's connection.
+type sourceStatus struct {
+	name        string // "Signal", "Email"
+	mu          sync.Mutex
+	connected   bool
+	since       time.Time // connected or disconnected since
+	lastMessage time.Time
+	err         string // code and message of the last error
+	errAt       time.Time
+}
+
+func (st *sourceStatus) set(f func(st *sourceStatus)) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	f(st)
+}
+
+// ok marks the source as connected, keeping the time it came up.
+func (st *sourceStatus) ok() {
+	st.set(func(st *sourceStatus) {
+		if !st.connected {
+			st.connected, st.since = true, time.Now()
+		}
+	})
+}
+
+func (st *sourceStatus) failed(code string, err error) {
+	st.set(func(st *sourceStatus) {
+		if st.connected || st.since.IsZero() {
+			st.since = time.Now()
+		}
+		st.connected = false
+		st.err, st.errAt = code+" "+err.Error(), time.Now()
+	})
+}
+
+// line describes the status for the UI, and whether it is a problem.
+func (st *sourceStatus) line() (string, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	text := st.name + ": not connected since " + st.since.Format("2 Jan 15:04")
+	if st.connected {
+		text = st.name + ": connected since " + st.since.Format("2 Jan 15:04")
+	}
+	if !st.lastMessage.IsZero() {
+		text += " · last message " + st.lastMessage.Format("2 Jan 15:04")
+	}
+	if st.err != "" {
+		text += " · last error " + st.errAt.Format("2 Jan 15:04") + ": " + st.err
+	}
+	return text, !st.connected
+}
+
+// version changes with the connection and errors, but not with every message
+// or every repeat of the same error: a re-render would throw away what the
+// user is typing into a suggestion.
+func (st *sourceStatus) version() string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return fmt.Sprintf("%t-%d-%x", st.connected, st.since.UnixNano(), sha256.Sum256([]byte(st.err)))
+}
+
+// statuses lists the configured sources.
+func (c *msgConfig) statuses() []*sourceStatus {
+	var all []*sourceStatus
+	for _, st := range []*sourceStatus{c.signal, c.mail} {
+		if st != nil {
+			all = append(all, st)
+		}
+	}
+	return all
+}
+
 // ── storing messages ─────────────────────────────────────────────────────────
 
 type chatMessage struct {
-	Source   string // "signal" or "whatsapp"
+	Source   string // "signal", "whatsapp" or "mail"
 	Chat     string // stable id of the conversation (contact or group)
 	ChatName string
 	ID       string // unique within the chat
@@ -395,7 +481,7 @@ type modelItem struct {
 	Replaces      string  `json:"replaces"`
 }
 
-const systemPrompt = `You read a chat from the user's phone (Signal or WhatsApp) and suggest calendar entries for the user. You only suggest; the user approves each one.
+const systemPrompt = `You read one of the user's conversations, a chat (Signal or WhatsApp) or an email thread, and suggest calendar entries for the user. You only suggest; the user approves each one.
 
 Suggest:
 - "event": an appointment the user will attend, with a date and usually a time (doctor, meeting a friend, a party, a delivery slot).
@@ -739,6 +825,8 @@ func sourceName(source string) string {
 		return "Signal"
 	case "whatsapp":
 		return "WhatsApp"
+	case "mail":
+		return "Email"
 	}
 	return source
 }
@@ -829,12 +917,16 @@ type suggestionView struct {
 	Update                                 bool
 }
 
+type sourceLine struct {
+	Text string
+	Down bool // the source is not connected
+}
+
 type suggestionsView struct {
 	Enabled bool
 	Items   []suggestionView
 	Errors  []string
-	Status  string // the Signal connection
-	Down    bool   // Status is a problem
+	Sources []sourceLine
 	PollURL string
 	OOB     bool
 }
@@ -852,8 +944,9 @@ func (s *server) loadSuggestionsView(ctx context.Context, user string, now time.
 		return v, err
 	}
 	v.PollURL = "/~/suggestions?v=" + version
-	if s.msg.signal != nil {
-		v.Status, v.Down = s.msg.signal.line()
+	for _, st := range s.msg.statuses() {
+		text, down := st.line()
+		v.Sources = append(v.Sources, sourceLine{text, down})
 	}
 	open, err := s.loadSuggestions(ctx, `state = 'open' ORDER BY created`)
 	if err != nil {
@@ -928,8 +1021,8 @@ func (s *server) suggestionsVersion(ctx context.Context) (string, error) {
 		return "", err
 	}
 	version := fmt.Sprintf("%d-%d-%d-%d", count, updated, failing, errorAt)
-	if s.msg.signal != nil {
-		version += "-" + s.msg.signal.version()
+	for _, st := range s.msg.statuses() {
+		version += "-" + st.version()
 	}
 	return version, nil
 }
@@ -1130,7 +1223,7 @@ var _ = template.Must(uiTemplates.Parse(`
 <div class="actions"><button type="button" class="secondary" hx-post="/~/suggestions/reject?uid={{.UID}}" hx-target="#suggestions" hx-swap="outerHTML">Reject</button><button class="primary">Approve</button></div>
 </form>{{end}}{{end}}
 {{range .Errors}}<p class="msg-error">{{.}}</p>{{end}}
-{{if .Status}}<p class="msg-status{{if .Down}} msg-error{{end}}">{{.Status}}</p>{{end}}
+{{range .Sources}}<p class="msg-status{{if .Down}} msg-error{{end}}">{{.Text}}</p>{{end}}
 </section>{{end}}{{end}}
 `))
 

@@ -20,12 +20,13 @@ It has two parts:
 
 ## Messages (partly built)
 
-Appointments and tasks hidden in Signal and WhatsApp chats become calendar entries, after the user approves them. Built: suggestions, approval, task placement and Signal. Not built yet: WhatsApp.
+Appointments and tasks hidden in Signal and WhatsApp chats and in email become calendar entries, after the user approves them. Built: suggestions, approval, task placement, Signal and email. Not built yet: WhatsApp.
 
-- **Reading:** Signal and WhatsApp, as a linked device, read-only (never sends). Signal first, WhatsApp second.
+- **Reading:** Signal and WhatsApp, as a linked device, and email (Proton Mail through Proton Mail Bridge, or any IMAP server), read-only: never sends, never marks mail as read.
   - All chats, group chats included.
-  - Messages the user sends from the phone count too ("ok, Thursday 3pm" is often the user's own reply).
-  - Only messages from the moment of linking on are seen, and none that arrive while the server is down (restarts take seconds).
+  - Messages the user sends count too ("ok, Thursday 3pm" is often the user's own reply): from the phone, and for email the Sent folder.
+  - Email: Inbox and Sent; each email thread is one chat. Newsletters (mail with `List-Unsubscribe`) are skipped. Quoted earlier messages are cut off, attachments aren't read.
+  - Only messages from the moment of linking on are seen. Signal misses those that arrive while the server is down (restarts take seconds); email catches up on the last 50 per folder.
   - Signal can share its link with other tools on the same machine (the server's daily-check sends its reports through it).
 - **Suggestions:** a chat is looked at once it has been quiet for about 2 minutes. An AI model reads its recent messages and suggests appointments and tasks, each with the message it came from.
   - Suggestions are **not in any calendar** until approved.
@@ -39,7 +40,7 @@ Appointments and tasks hidden in Signal and WhatsApp chats become calendar entri
   - Tasks become events with a concrete time. The suggestion proposes the first free gap that fits, inside task hours (default 09:00–21:00), before the deadline (without one: within 7 days); the user can change it before approving. If nothing fits, it proposes the deadline and says so.
   - Task entries are marked as flexible, so the coach can move them later instead of treating them as fixed appointments.
 - **Privacy:** message text is stored only to give the AI context, and deleted after 7 days, as is the quoted message on a suggestion still open by then. The server log keeps the AI's answers (titles, times, places) under the system's log retention, for debugging. The AI runs on the Hetzner Inference API (EU, no storage of prompts or answers); the model is configurable.
-- **No silent failures:** the web UI shows whether Signal/WhatsApp are connected, when the last message came in, and the last error with its code (`E-MSG-…`).
+- **No silent failures:** the web UI shows whether Signal/WhatsApp/email are connected, when the last message came in, and the last error with its code (`E-SIGNAL-…`, `E-MAIL-…`).
 
 ## Coach (planned)
 

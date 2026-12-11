@@ -12,7 +12,7 @@
           pname = "caldav";
           version = "1.0.0";
           src = ./.;
-          vendorHash = "sha256-yESw9Xu1K81wmHDs7ij4jjTQm5lHuv0wwL4dyOcFFk4=";
+          vendorHash = "sha256-bhREEN+h1aLivBcyIs1pI8WMKhISF4XN02gEt5EWcVI=";
           # the Turso driver extracts its native library to a cache dir at runtime
           preCheck = "export TURSO_GO_CACHE_DIR=$TMPDIR";
         };

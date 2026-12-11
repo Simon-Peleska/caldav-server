@@ -1,0 +1,296 @@
+package main
+
+// Email comes from an IMAP server; for Proton Mail that is Proton Mail Bridge
+// on the same machine. Inbox and Sent are checked every minute, and each email
+// thread is one chat. Mailboxes are selected read-only and bodies fetched with
+// PEEK, so nothing gets marked as read.
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/tls"
+	"database/sql"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"log"
+	"mime"
+	"net"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/emersion/go-message/charset"
+	"github.com/emersion/go-message/mail"
+)
+
+const mailSchema = `
+CREATE TABLE IF NOT EXISTS mail_state (
+	user     TEXT NOT NULL,
+	mailbox  TEXT NOT NULL,
+	validity INTEGER NOT NULL,
+	next_uid INTEGER NOT NULL,
+	PRIMARY KEY (user, mailbox)
+);`
+
+const (
+	mailEvery  = time.Minute
+	mailMaxNew = 50 // messages per mailbox and check, at most
+	// Only the start of each message is fetched: the text comes before the
+	// attachments, and 50 whole messages could be gigabytes.
+	mailMaxBytes = 256 << 10
+)
+
+var mailboxes = []struct {
+	name   string
+	fromMe bool
+}{{"Sent", true}, {"INBOX", false}} // Sent first: a mail in both is the user's own
+
+func (s *server) mailLoop() {
+	for {
+		code, err := s.checkMail(context.Background())
+		if err != nil {
+			log.Printf("%s mail: %v", code, err)
+			s.msg.mail.failed(code, err)
+		}
+		time.Sleep(mailEvery)
+	}
+}
+
+// checkMail logs in, stores what is new in each mailbox and logs out.
+func (s *server) checkMail(ctx context.Context) (string, error) {
+	addr := s.msg.mailIMAP
+	conn, err := net.DialTimeout("tcp", addr, 30*time.Second)
+	if err != nil {
+		return "E-MAIL-CONNECT", fmt.Errorf("the IMAP server is not reachable at %s: %w", addr, err)
+	}
+	// A hanging server must not stop the loop for good.
+	conn.SetDeadline(time.Now().Add(5 * time.Minute))
+	host, _, _ := net.SplitHostPort(addr)
+	ip := net.ParseIP(host)
+	// Proton Mail Bridge only listens on loopback, with a self-signed certificate.
+	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
+	c, err := imapclient.NewStartTLS(conn, &imapclient.Options{
+		TLSConfig:   &tls.Config{ServerName: host, InsecureSkipVerify: loopback},
+		WordDecoder: &mime.WordDecoder{CharsetReader: charset.Reader},
+	})
+	if err != nil {
+		conn.Close()
+		return "E-MAIL-CONNECT", fmt.Errorf("starting TLS with %s: %w", addr, err)
+	}
+	defer c.Close()
+	if err := c.Login(s.msg.mailUser, s.msg.mailPass).Wait(); err != nil {
+		return "E-MAIL-LOGIN", fmt.Errorf("logging in to %s as %s: %w", addr, s.msg.mailUser, err)
+	}
+	s.msg.mail.ok()
+	// A missing Sent folder must not stop the inbox from being read.
+	for _, mb := range mailboxes {
+		if code, err := s.checkMailbox(ctx, c, mb.name, mb.fromMe); err != nil {
+			log.Printf("%s mail: %v", code, err)
+			s.msg.mail.set(func(st *sourceStatus) { st.err, st.errAt = code+" "+err.Error(), time.Now() })
+		}
+	}
+	if err := c.Logout().Wait(); err != nil {
+		log.Printf("mail: logout: %v", err)
+	}
+	return "", nil
+}
+
+// checkMailbox stores the messages that arrived since the last check. The
+// first check of a mailbox only notes where it stands: old mail is not read.
+func (s *server) checkMailbox(ctx context.Context, c *imapclient.Client, mailbox string, fromMe bool) (string, error) {
+	sel, err := c.Select(mailbox, &imap.SelectOptions{ReadOnly: true}).Wait()
+	if err != nil {
+		return "E-MAIL-SELECT", fmt.Errorf("opening %s: %w", mailbox, err)
+	}
+	if sel.UIDNext == 0 {
+		return "E-MAIL-SELECT", fmt.Errorf("%s: the server did not say which UID comes next", mailbox)
+	}
+	user := s.msg.user
+	var validity uint32
+	var next imap.UID
+	err = s.db.QueryRowContext(ctx, `SELECT validity, next_uid FROM mail_state WHERE user = ? AND mailbox = ?`, user, mailbox).Scan(&validity, &next)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "E-MAIL-STATE", fmt.Errorf("reading where %s stands: %w", mailbox, err)
+	}
+	if err != nil || validity != sel.UIDValidity {
+		log.Printf("mail: starting %s from UID %d (UIDVALIDITY %d)", mailbox, sel.UIDNext, sel.UIDValidity)
+		return s.saveMailState(ctx, mailbox, sel.UIDValidity, sel.UIDNext)
+	}
+	if next == sel.UIDNext {
+		return "", nil
+	}
+	if next > sel.UIDNext {
+		log.Printf("E-MAIL-UIDNEXT mail: %s went back from UID %d to %d without a new UIDVALIDITY; starting over from there", mailbox, next, sel.UIDNext)
+		return s.saveMailState(ctx, mailbox, sel.UIDValidity, sel.UIDNext)
+	}
+	from := next
+	if sel.UIDNext-next > mailMaxNew {
+		from = sel.UIDNext - mailMaxNew
+		log.Printf("mail: %s has %d new messages, reading the last %d", mailbox, sel.UIDNext-next, mailMaxNew)
+	}
+	var uids imap.UIDSet
+	uids.AddRange(from, sel.UIDNext-1)
+	bufs, err := c.Fetch(uids, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{{Peek: true, Partial: &imap.SectionPartial{Size: mailMaxBytes}}}}).Collect()
+	if err != nil {
+		return "E-MAIL-FETCH", fmt.Errorf("fetching %s %d:%d: %w", mailbox, from, sel.UIDNext-1, err)
+	}
+	for _, buf := range bufs {
+		if len(buf.BodySection) == 0 {
+			log.Printf("mail: %s UID %d came without a body, skipped", mailbox, buf.UID)
+			continue
+		}
+		m, skip, err := mailMessage(buf.BodySection[0].Bytes, fromMe)
+		if err != nil {
+			err = fmt.Errorf("%s UID %d: %w", mailbox, buf.UID, err)
+			log.Printf("E-MAIL-PARSE mail: unreadable message, skipped: %v", err)
+			s.msg.mail.set(func(st *sourceStatus) { st.err, st.errAt = "E-MAIL-PARSE "+err.Error(), time.Now() })
+			continue
+		}
+		// Mail moved back into the inbox, or still arriving from Bridge's first
+		// sync, has a new UID but isn't new.
+		if skip == "" && m.At.Before(time.Now().Add(-msgKeep)) {
+			skip = "older than " + msgKeep.String()
+		}
+		if skip != "" {
+			log.Printf("mail: %s UID %d skipped: %s", mailbox, buf.UID, skip)
+			continue
+		}
+		s.msg.mail.set(func(st *sourceStatus) { st.lastMessage = time.Now() })
+		if err := s.storeMessage(ctx, m); err != nil {
+			return "E-MAIL-STORE", fmt.Errorf("storing %s UID %d: %w", mailbox, buf.UID, err)
+		}
+		log.Printf("mail: message in %q (%d chars)", m.ChatName, len(m.Text))
+	}
+	return s.saveMailState(ctx, mailbox, sel.UIDValidity, sel.UIDNext)
+}
+
+func (s *server) saveMailState(ctx context.Context, mailbox string, validity uint32, next imap.UID) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO mail_state (user, mailbox, validity, next_uid) VALUES (?, ?, ?, ?)
+		ON CONFLICT (user, mailbox) DO UPDATE SET validity = excluded.validity, next_uid = excluded.next_uid`,
+		s.msg.user, mailbox, validity, next)
+	if err != nil {
+		return "E-MAIL-STATE", fmt.Errorf("saving where %s stands: %w", mailbox, err)
+	}
+	return "", nil
+}
+
+// mailMessage turns a raw email into a chat message. skip says why a message
+// is not worth reading (newsletters, no text).
+func mailMessage(raw []byte, fromMe bool) (m chatMessage, skip string, err error) {
+	r, err := mail.CreateReader(bytes.NewReader(raw))
+	if err != nil {
+		return m, "", err
+	}
+	h := r.Header
+	if h.Get("List-Unsubscribe") != "" {
+		return m, "newsletter (List-Unsubscribe)", nil
+	}
+	m = chatMessage{Source: "mail", FromMe: fromMe}
+	m.ID, _ = h.MessageID()
+	refs, _ := h.MsgIDList("References")
+	replyTo, _ := h.MsgIDList("In-Reply-To")
+	refs = append(refs, replyTo...)
+	if m.ID == "" {
+		return m, "", errors.New("no Message-ID")
+	}
+	m.Chat = m.ID
+	if len(refs) > 0 {
+		m.Chat = refs[0]
+	}
+	subject, _ := h.Subject()
+	m.ChatName = cmp.Or(replyPrefix.ReplaceAllString(subject, ""), "(no subject)")
+	if from, _ := h.AddressList("From"); len(from) > 0 {
+		m.Sender = cmp.Or(from[0].Name, from[0].Address)
+	}
+	if m.At, err = h.Date(); err != nil || m.At.IsZero() {
+		m.At = time.Now()
+	}
+
+	var plain, htmlText string
+	for {
+		p, err := r.NextPart()
+		if err == io.EOF {
+			break
+		}
+		// A message cut off at mailMaxBytes ends in the middle of a part.
+		if err != nil && plain+htmlText != "" {
+			break
+		}
+		if err != nil {
+			return m, "", err
+		}
+		inline, ok := p.Header.(*mail.InlineHeader)
+		if !ok {
+			continue
+		}
+		ct, _, _ := inline.ContentType() // text/plain when missing
+		body, readErr := io.ReadAll(p.Body)
+		if readErr != nil && len(raw) >= mailMaxBytes {
+			log.Printf("mail: %s part cut off at %d bytes: %v", ct, mailMaxBytes, readErr)
+			if i := bytes.LastIndexByte(body, '\n'); i >= 0 {
+				body = body[:i]
+			}
+		}
+		switch {
+		case ct == "text/plain" && plain == "":
+			plain = string(body)
+		case ct == "text/html" && htmlText == "":
+			htmlText = htmlToText(string(body))
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	m.Text = truncate(stripQuotes(cmp.Or(plain, htmlText)), msgMaxText)
+	if strings.TrimSpace(m.Text) == "" {
+		return m, "no text", nil
+	}
+	return m, "", nil
+}
+
+var (
+	replyPrefix = regexp.MustCompile(`^(?i)((re|fwd?|aw|wg)\s*:\s*)+`)
+	htmlDrop    = regexp.MustCompile(`(?is)<(style|script|head)\b.*?</(style|script|head)>|<blockquote\b.*?</blockquote>`)
+	htmlBreak   = regexp.MustCompile(`(?i)<br\s*/?>|</(p|div|li|tr|h[1-6])>`)
+	htmlTag     = regexp.MustCompile(`<[^>]*>`)
+	quoteStart  = regexp.MustCompile(`(?i)^-+\s*(original message|ursprüngliche nachricht)|^(on|am) .*\d.*\b(wrote|schrieb)\b.*:$`)
+)
+
+func htmlToText(s string) string {
+	s = htmlDrop.ReplaceAllString(s, "")
+	s = htmlBreak.ReplaceAllString(s, "\n")
+	return html.UnescapeString(htmlTag.ReplaceAllString(s, ""))
+}
+
+// stripQuotes keeps only what the sender wrote: the earlier messages a reply
+// quotes are in the chat already.
+func stripQuotes(s string) string {
+	var kept []string
+	blank := false
+	for _, line := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if quoteStart.MatchString(line) {
+			break
+		}
+		if strings.HasPrefix(line, ">") {
+			continue
+		}
+		if line == "" {
+			blank = len(kept) > 0
+			continue
+		}
+		if blank {
+			kept = append(kept, "")
+			blank = false
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}

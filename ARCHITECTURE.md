@@ -33,10 +33,11 @@ Notifications go out over standard Web Push with no extra dependency: VAPID (RFC
 
 ## Messages (`messages.go`)
 
-What it must do is in `SPECIFICATION.md`. Built: storing messages, the model, suggestions, approval and Signal (`signal.go`). Not built yet: WhatsApp (`whatsapp.go` via whatsmeow), which only has to call `storeMessage`. It lives in the server so approval can write straight into `objects` and pushes reuse `sendToUser`; a separate program would need its own CalDAV client and a way through the proxy's auth. One user per server (`MSG_USER`); the feature is off when it's unset.
+What it must do is in `SPECIFICATION.md`. Built: storing messages, the model, suggestions, approval, Signal (`signal.go`) and email (`mail.go`). Not built yet: WhatsApp (`whatsapp.go` via whatsmeow), which only has to call `storeMessage`. It lives in the server so approval can write straight into `objects` and pushes reuse `sendToUser`; a separate program would need its own CalDAV client and a way through the proxy's auth. One user per server (`MSG_USER`); the feature is off when it's unset.
 
 ```
  signal-cli daemon --socket ─JSON lines─▶ signal.go ─┐
+ IMAP (Proton Mail Bridge) ─every min─▶ mail.go ┤
  whatsmeow (in-process)  ─────────▶ whatsapp.go ┤   (not built)
                                               ▼ storeMessage
                                chat_messages (7 days)
@@ -60,6 +61,15 @@ What it must do is in `SPECIFICATION.md`. Built: storing messages, the model, su
 - Chat names: groups by group name; one-to-one chats by the other side's profile name, which only their own messages carry. The user's messages therefore only name a chat that has no name yet (with the number), never rename one; for groups that means a rename shows once someone else writes.
 - `signalLoop` reconnects after 1 s, doubling to 1 min (reset after a connection that lasted a minute). Its status (connected since, last message, last error with code `E-SIGNAL-…`) is in memory and shown under the suggestions. Connection changes and errors are part of the poll version so the page follows them; the last-message time is not, as a re-render on every chat message would wipe a suggestion the user is editing.
 - Messages that arrive while the server is down are missed: the daemon has already taken them from Signal. `--receive-mode manual` would keep them queued, but then nothing keeps the linked device alive while the server is down, and the deploy-time gap is seconds.
+
+### Email (`mail.go`)
+
+- Plain IMAP polling, once a minute: log in, look at INBOX and Sent, log out. Proton Mail has no IMAP of its own; Proton Mail Bridge decrypts and serves it on loopback. IDLE would be faster, but an appointment by email isn't urgent, and polling has no connection state to babysit. A 5-minute deadline on the connection keeps a hanging server from stopping the loop.
+- Read-only: `SELECT` with read-only and `BODY.PEEK[]`, so nothing is marked as read. Only the first 256 KB of each message are fetched (the text comes before attachments; caldav runs with 128 MB of memory).
+- `mail_state` holds, per mailbox, UIDVALIDITY and the next UID to read. The first look, or a changed UIDVALIDITY, only notes UIDNEXT. A new UID doesn't mean new mail (mail moved back from the archive, or still coming in from Bridge's first sync), so mail dated more than 7 days back is skipped too. At most the 50 newest per check, so after a long downtime it catches up on those only. A storage error leaves the state alone so the next check retries; a message that can't be parsed is skipped (`E-MAIL-PARSE`) so it can't block the folder.
+- `mailMessage`: chat = the thread's root Message-ID (first `References` entry, else `In-Reply-To`, else its own), so a thread from both folders is one chat; id = Message-ID, so a mail in both Inbox and Sent is stored once. Chat name = subject without `Re:`/`Fwd:`/`AW:`/`WG:`. Text = the first text/plain part, else the HTML one with tags stripped; quoted lines (`>`) and everything after an "… wrote:" / "… schrieb …:" / "Original Message" line are cut, since the quoted messages are in the chat already. Mail with `List-Unsubscribe` (newsletters, shops) is skipped: they'd cost a model call each and are rarely appointments.
+- `msgMaxText` (characters per message in the prompt) went from 1000 to 3000 for email; it is shared, but chat messages are rarely that long, so Signal prompts barely grow.
+- The status line works like Signal's (`sourceStatus`, shared): connected after a successful login, errors `E-MAIL-CONNECT`, `-LOGIN`, `-SELECT`, `-STATE`, `-FETCH`, `-PARSE`, `-STORE`.
 
 ### Data
 
