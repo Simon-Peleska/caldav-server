@@ -207,8 +207,8 @@ func (s *server) storeMail(ctx context.Context, msgs []chatMessage) (string, err
 // catchUpMail reads the mail of the last days once, for a start with mail that
 // came before email was set up. Mail it stored already is not stored again.
 func (s *server) catchUpMail(ctx context.Context, days int) (string, error) {
-	// The deadline is for the whole catch-up: a few hundred mails take Bridge
-	// minutes, not half an hour.
+	// The deadline is for the whole catch-up; Bridge reads 14 days of mail in
+	// seconds, so even 92 days stay far below it.
 	c, code, err := s.loginMail(30 * time.Minute)
 	if err != nil {
 		return code, err
@@ -269,8 +269,8 @@ func (s *server) apiMailCatchUp(w http.ResponseWriter, r *http.Request, user str
 		return
 	}
 	days, err := strconv.Atoi(r.FormValue("days"))
-	if err != nil || days < 1 || days > 31 {
-		apiError(w, http.StatusBadRequest, "E-MAIL-CATCHUP-DAYS", fmt.Errorf("days must be a number from 1 to 31, not %q", r.FormValue("days")))
+	if err != nil || days < 1 || days > 92 {
+		apiError(w, http.StatusBadRequest, "E-MAIL-CATCHUP-DAYS", fmt.Errorf("days must be a number from 1 to 92, not %q", r.FormValue("days")))
 		return
 	}
 	// Each run is a full scan that Bridge has to decrypt; one at a time.

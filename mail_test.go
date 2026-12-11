@@ -427,7 +427,7 @@ func TestMailCatchUpReadsTheLastDays(t *testing.T) {
 	if !slices.Equal(order, []string{"Konzert am 20.", "Ich komme mit."}) {
 		t.Errorf("thread stored in the order %q, want the reply from Sent after the mail it answers", order)
 	}
-	for _, days := range []string{"", "0", "32", "x"} {
+	for _, days := range []string{"", "0", "93", "x"} {
 		r := do(t, ts, "alice", "POST", "/~/api/mail/catch-up?days="+days, "")
 		if r.status != 400 || !strings.Contains(r.body, "E-MAIL-CATCHUP-DAYS") {
 			t.Errorf("days=%q: %d %s", days, r.status, r.body)
@@ -476,7 +476,7 @@ func TestMailCatchUpThroughTheAPI(t *testing.T) {
 	}
 	s.msg.mailCatchingUp.Store(false)
 
-	if r := do(t, ts, "alice", "POST", "/~/api/mail/catch-up?days=14", ""); r.status != 202 {
+	if r := do(t, ts, "alice", "POST", "/~/api/mail/catch-up?days=92", ""); r.status != 202 {
 		t.Fatalf("catch-up: %d %s", r.status, r.body)
 	}
 	for deadline := time.Now().Add(5 * time.Second); s.msg.mailCatchingUp.Load(); time.Sleep(5 * time.Millisecond) {
