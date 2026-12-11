@@ -22,4 +22,6 @@
 - **Reminders can come twice.** CalDAV clients (iOS Calendar, Thunderbird, …) fire VALARMs themselves, and so does the server. Events without a VALARM ("Alert: None") still notify at their start; there is no per-event opt-out.
 - **Unverified on a real iPhone:** whether the service worker's `/~/push/ack` carries the proxy's basic-auth credentials. If it doesn't, iOS devices stay at "hasn't confirmed it yet" although notifications do show.
 - **Alarms use the server's time zone** for floating times, and all-day events alarm at 09:00. Repeating events only alarm for their first occurrence.
+- **Suggestion times use the server's time zone** too: the model gets "now" in it and its answers are read as floating local times. Run the server with `TZ` set to the user's zone.
+- **The model's JSON is never trusted.** Whether a Hetzner model actually enforces `json_schema` is unverified, so `askModel` strips code fences and `checkItem` re-checks every field; a non-JSON answer counts as a failed attempt (`E-MSG-LLM-JSON`).
 - Dev shell: `go build` with VCS stamping fails outside the repo (e.g. scratch dirs) — use `-buildvcs=false` there.

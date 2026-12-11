@@ -11,4 +11,9 @@ A very small CalDAV server. Calendars and events live in a local [Turso](https:/
 - Web UI: open the server root in a browser (it redirects to `/~/`). Lists, adds and deletes the events of the `calendar` calendar (other calendars are CalDAV-only); the list refreshes within 10 s when a client changes the calendar.
 - Notifications (Web Push): turn them on per device in the web UI's "Notifications" card. Event alarms (VALARM, or the event start without one) from all of the user's calendars go to all of their devices. On iPhone/iPad, add the page to the home screen first and turn them on from there. Optional `PUSH_SUBJECT=mailto:you@example.com` sets the contact sent to push services; by default it is the site's own https URL.
 - Notification API: `curl -u user:pass -d title=Backup -d body=done -d url=/~/ https://host/~/api/notify` (or a JSON body `{"title", "body", "url"}`) sends to all devices of the authenticated user. The JSON answer lists `sent`, `failed` and each device's result; status 200 if any device got it, 502 if none did, 409 `E-API-NO-DEVICES` if none are set up.
+- Suggestions from chat messages (one user per server): an AI model reads chats and suggests appointments and tasks; approved ones go into `calendar`. Connecting Signal/WhatsApp is not built yet, so for now nothing feeds it. Settings:
+  - `MSG_USER`: the user whose chats are read; unset turns the feature off.
+  - `INFERENCE_TOKEN_FILE`: file holding the API token (required with `MSG_USER`).
+  - `INFERENCE_URL` (default `https://inference.hetzner.com/v1`, any OpenAI-compatible API), `INFERENCE_MODEL` (default `zai-org/GLM-5.3-Flash`; `Aleph-Alpha/Kolibri-1` is made for German).
+  - `MSG_MIN_CONFIDENCE` (default `0.7`), `TASK_HOURS` (default `09:00-21:00`, where tasks get placed).
 - Not implemented: sync-collection, time-range filtering (all objects are returned), PROPPATCH (refused).

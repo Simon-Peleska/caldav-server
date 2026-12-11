@@ -1,6 +1,6 @@
 # Architecture
 
-One HTTP handler, one Turso database file. `main.go` is the CalDAV server, `ui.go` the web UI.
+One HTTP handler, one Turso database file. `main.go` is the CalDAV server, `ui.go` the web UI, `push.go` Web Push, `messages.go` suggestions from chat messages.
 
 ## Web UI
 
@@ -30,6 +30,57 @@ Notifications go out over standard Web Push with no extra dependency: VAPID (RFC
   - The page explains why it can't subscribe (iOS not installed to home screen, unsupported browser, permission denied) instead of hiding the button.
 - API: `POST /~/api/notify` sends a message to all of the caller's devices and answers with per-device results. Same auth and same send path as alarms.
 - Cost (`bench_test.go`, 2000 events): one alarm scan is ~9 ms every 30 s, mostly reading and parsing the events, the same as a page render.
+
+## Messages (`messages.go`)
+
+What it must do is in `SPECIFICATION.md`. Built: storing messages, the model, suggestions and approval. Not built yet: the sources (`signal.go` via signal-cli, then `whatsapp.go` via whatsmeow), which only have to call `storeMessage`. It lives in the server so approval can write straight into `objects` and pushes reuse `sendToUser`; a separate program would need its own CalDAV client and a way through the proxy's auth. One user per server (`MSG_USER`); the feature is off when it's unset.
+
+```
+ signal-cli daemon --http ──SSE──▶ signal.go ─┐   (not built)
+ whatsmeow (in-process)  ───────▶ whatsapp.go ┤   (not built)
+                                              ▼ storeMessage
+                               chat_messages (7 days)
+                                              │ msgLoop, every 30 s:
+                                              │ chats quiet > 2 min with new messages
+                                              ▼
+                         Inference API (json_schema) ──▶ checkItem in Go
+                                              │
+                                              ▼
+                     msg_suggestions ──push──▶ web UI: edit / Approve / Reject
+                                              │ approve
+                                              ▼
+                                   VEVENT in `calendar`
+```
+
+### Data
+
+- **`chat_messages`:** the raw messages, keyed by (user, source, chat, id); deleted 7 days after they came in. `received` (ns, server clock) orders them and decides what is new; `at` is the sender's time, shown to the model.
+- **`chat_state`:** per chat, `last_received` and `processed` (the `received` up to which the model has seen messages), plus retry state and the last error. In the database, not in timers, so a restart loses nothing.
+- **`msg_suggestions`:**
+  - `uid` = hash of user + source + chat + source message id (`-2`, `-3` for further items from one message), so a retry can't duplicate.
+  - `starts`/`ends` (`2006-01-02T15:04`, or a date for all-day), `due`, `est` (minutes) for tasks.
+  - `state`: open, approved, rejected, expired, replaced, or deleted (approved, but the user deleted the entry; noticed before the chat's next round). Decided rows stay, without `quote`, so a rejected suggestion never comes back, and a deleted entry is never offered to the model to move.
+  - `replaces`: the uid of an approved suggestion this one moves. `object` is the calendar object an approved one wrote.
+
+A hidden calendar for open suggestions was considered and rejected: CalDAV clients list every calendar, so it would have to be filtered out of PROPFIND, and a table is simpler.
+
+### Extraction
+
+- **One chat at a time** in `msgLoop`, next to `pushLoop`; `processChats(ctx, now)` takes the time so tests drive it. The prompt numbers the messages 1..n (all new ones, at most 60, plus older ones up to 20 in all), marks new ones `NEW`, and lists the chat's open and approved suggestions with their uids, so changes update rather than duplicate.
+- **Model:** OpenAI-compatible chat completions, `INFERENCE_URL` (default `https://inference.hetzner.com/v1`), `INFERENCE_MODEL` (default `zai-org/GLM-5.3-Flash`), token from `INFERENCE_TOKEN_FILE`, `reasoning_effort: low`, temperature 0.2. `response_format: json_schema` (strict) is requested, but the answer is checked in Go anyway, since Hetzner doesn't say which models enforce it; code fences are stripped. The answer is logged, the prompt (message text) is not.
+- **Checks (`checkItem`):** `source_message` is one of the new messages; confidence ≥ `MSG_MIN_CONFIDENCE` (default 0.7); a title; times parse and aren't past; kind is event or task. A bad end only loses the end. An unknown `replaces` is cleared. Each drop is logged with an `E-MSG-ITEM-…` code.
+- **Saving:** all suggestions of a round and the chat's new `processed` go in one transaction. A `replaces` pointing at an open suggestion updates it in place; one pointing at an approved suggestion becomes a new open one.
+- **Failures:** the chat is retried after 5, then 10 min; after 3 failures its new messages are skipped. The last error is kept per chat and shown in the UI until the chat next succeeds.
+- **Cleanup** every tick: messages older than 7 days are deleted, and so are the quotes of suggestions created before then and chat errors older than that (an error can quote the model's answer). Open suggestions whose time (or deadline) has passed become `expired`.
+- Each chat gets 3 minutes, cleanup its own minute, so one slow backlog can't starve the rest.
+- Cancellations ("dentist is off") aren't handled yet: the model has no way to say "remove".
+
+### Suggestions in the UI
+
+- A card above the add form lists open suggestions as editable forms (title, date, start, end), with chat, location and the source message. It polls `/~/suggestions?v=…` every 30 s; the version is count + newest change + newest error, so an idle poll is 204.
+- Tasks are shown at the slot `placeTask` proposes when the card is rendered: first fit on 15-minute steps from now, inside `TASK_HOURS` (default `09:00-21:00`), before the deadline or within 7 days, against the timed events in `calendar` (all-day events don't block; repeating ones only on their first date). Open tasks are placed one after another so two never get the same slot. If nothing fits, the latest slot that meets the deadline is proposed with a note.
+- Approve writes what the form says (so the user's edits win) as a VEVENT with floating local times, in the same transaction as the state change, then returns the card plus `#events` out of band. The UID is the suggestion's uid; `DESCRIPTION` names the chat; tasks get `X-COACH-FLEXIBLE:TRUE`. Approving a move changes only DTSTART/DTEND/DURATION/SUMMARY of the existing entry (`retimeEvent`), so alarms and notes added in a calendar app survive, and marks the old suggestion `replaced`; the card says what it moves from. If the entry is gone by then, it is added as new.
+- Known limits: the card re-renders whole on every decision and poll, so half-typed edits in another suggestion are lost; deciding resets the event list's "past" toggle; multi-day suggestions become one-day entries (the form has one date).
 
 ## Coach (planned, not built)
 
@@ -68,7 +119,7 @@ So when Claude is down, the day still runs, just less cleverly.
 - **`travel(user, from, to, minutes, at)`:** measured trips, from leave and arrive signals.
 - **`plan_log(user, at, actor, change, reason, undo)`:** every change made by the engine, Claude or the user, with a one-line reason and the inverse operation. This drives "why did this change?" and undo.
 
-Appointments stay ordinary events in the user's calendars, so iOS Calendar, email invites and CalDAV keep working. The engine reads them (it already parses them for alarms) as fixed items, and doesn't copy them into `plan_items`.
+Appointments stay ordinary events in the user's calendars, so iOS Calendar, email invites and CalDAV keep working. The engine reads them (it already parses them for alarms) as fixed items, and doesn't copy them into `plan_items`. Exception: events marked `X-COACH-FLEXIBLE:TRUE` (approved tasks from messages) are flexible, and the scheduler moves them by rewriting the event in place.
 
 ### The scheduler
 

@@ -18,6 +18,28 @@ It has two parts:
   - Per-device status and test buttons; failures are never silent.
 - `POST /~/api/notify` for external callers.
 
+## Messages (partly built)
+
+Appointments and tasks hidden in Signal and WhatsApp chats become calendar entries, after the user approves them. Built: suggestions, approval and task placement. Not built yet: the Signal and WhatsApp connections and their status.
+
+- **Reading:** Signal and WhatsApp, as a linked device, read-only (never sends). Signal first, WhatsApp second.
+  - All chats, group chats included.
+  - Messages the user sends from the phone count too ("ok, Thursday 3pm" is often the user's own reply).
+  - Only messages from the moment of linking on are seen.
+- **Suggestions:** a chat is looked at once it has been quiet for about 2 minutes. An AI model reads its recent messages and suggests appointments and tasks, each with the message it came from.
+  - Suggestions are **not in any calendar** until approved.
+  - Each new suggestion sends one push ("Suggested from Signal (Anna): Dentist Thu 15:00"); tapping it opens the web UI.
+  - The web UI lists open suggestions with the source message. Title and time can be changed before approving. Approve or Reject.
+  - Suggestions are never repeated: rejecting one, or deleting the approved entry later, is final for that message.
+  - A later message that changes something ("let's do 4 instead") updates the open suggestion, or, if it was already approved, becomes a new suggestion to move the entry.
+  - Suggestions whose time has passed disappear.
+- **Approved entries go into the main `calendar`:**
+  - Appointments at the time from the chat.
+  - Tasks become events with a concrete time. The suggestion proposes the first free gap that fits, inside task hours (default 09:00–21:00), before the deadline (without one: within 7 days); the user can change it before approving. If nothing fits, it proposes the deadline and says so.
+  - Task entries are marked as flexible, so the coach can move them later instead of treating them as fixed appointments.
+- **Privacy:** message text is stored only to give the AI context, and deleted after 7 days, as is the quoted message on a suggestion still open by then. The server log keeps the AI's answers (titles, times, places) under the system's log retention, for debugging. The AI runs on the Hetzner Inference API (EU, no storage of prompts or answers); the model is configurable.
+- **No silent failures:** the web UI shows whether Signal/WhatsApp are connected, when the last message came in, and the last error with its code (`E-MSG-…`).
+
 ## Coach (planned)
 
 ### The one rule

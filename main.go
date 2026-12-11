@@ -76,6 +76,8 @@ type server struct {
 	pushSubject string            // PUSH_SUBJECT; overrides the per-device origin
 	push        *http.Client
 	pushHosts   []string // push services a device may subscribe with; see pushServices
+
+	msg *msgConfig // suggestions from chat messages; nil when off
 }
 
 func main() {
@@ -93,6 +95,13 @@ func main() {
 		log.Fatalf("E-PUSH-KEY loading the push key: %v", err)
 	}
 	go s.pushLoop()
+	if s.msg, err = loadMsgConfig(); err != nil {
+		log.Fatalf("E-MSG-CONFIG reading the messages settings: %v", err)
+	}
+	if s.msg != nil {
+		log.Printf("msg: suggestions on for %s, model %s at %s", s.msg.user, s.msg.model, s.msg.url)
+		go s.msgLoop()
+	}
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           s,
@@ -121,7 +130,7 @@ func openDB(path string) (*sql.DB, error) {
 	// them around instead of letting database/sql close and reopen them.
 	db.SetMaxOpenConns(8)
 	db.SetMaxIdleConns(8)
-	if _, err := db.Exec(schema + pushSchema); err != nil {
+	if _, err := db.Exec(schema + pushSchema + msgSchema); err != nil {
 		db.Close()
 		return nil, err
 	}

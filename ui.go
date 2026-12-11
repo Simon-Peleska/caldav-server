@@ -67,6 +67,14 @@ func (s *server) ui(w http.ResponseWriter, r *http.Request, user string) {
 	case "DELETE /~/events":
 		log.Printf("ui %s: delete event %s", user, r.FormValue("name"))
 		s.uiDeleteEvent(w, r, user, past)
+	case "GET /~/suggestions":
+		s.uiSuggestionsPoll(w, r, user)
+	case "POST /~/suggestions/approve":
+		log.Printf("ui %s: approve suggestion %s", user, r.FormValue("uid"))
+		s.uiApprove(w, r, user)
+	case "POST /~/suggestions/reject":
+		log.Printf("ui %s: reject suggestion %s", user, r.FormValue("uid"))
+		s.uiReject(w, r, user)
 	case "GET /~/manifest.webmanifest":
 		serveStatic(w, "application/manifest+json", "no-cache", []byte(manifestJSON))
 	case "GET /~/sw.js":
@@ -128,6 +136,7 @@ type pageView struct {
 	User, Today, VAPIDKey string
 	Past                  bool
 	Events                eventsView
+	Suggestions           suggestionsView
 	Devices               []deviceView
 }
 
@@ -142,8 +151,13 @@ func (s *server) uiPage(w http.ResponseWriter, r *http.Request, user string, pas
 		uiError(w, http.StatusInternalServerError, "E-UI-DB-PAGE-DEVICES", err)
 		return
 	}
+	suggestions, err := s.loadSuggestionsView(r.Context(), user, time.Now())
+	if err != nil {
+		uiError(w, http.StatusInternalServerError, "E-MSG-UI-PAGE", err)
+		return
+	}
 	render(w, "page", pageView{User: user, Today: time.Now().Format("2006-01-02"), VAPIDKey: s.vapidPublic,
-		Past: past, Events: events, Devices: devices})
+		Past: past, Events: events, Suggestions: suggestions, Devices: devices})
 }
 
 func render(w http.ResponseWriter, name string, data any, extra ...string) {
@@ -216,6 +230,7 @@ type eventsView struct {
 	Days         []eventDay
 	Hidden       int
 	Past         bool
+	OOB          bool // sent alongside another swap
 }
 
 // loadEvents reads the UI calendar's ctag and objects and groups them into
@@ -324,38 +339,10 @@ func (s *server) uiAddEvent(w http.ResponseWriter, r *http.Request, user string,
 		uiError(w, http.StatusUnprocessableEntity, "E-UI-EVENT-SUMMARY", errors.New("the event needs a title"))
 		return
 	}
-	day, err := time.Parse("2006-01-02", r.FormValue("date"))
+	dtstart, dtend, status, code, err := formTimes(r)
 	if err != nil {
-		uiError(w, http.StatusUnprocessableEntity, "E-UI-EVENT-DATE", errors.New("the date is missing or invalid"))
+		uiError(w, status, code, err)
 		return
-	}
-	startText, endText := r.FormValue("start"), r.FormValue("end")
-	var dtstart, dtend string
-	if startText == "" {
-		if endText != "" {
-			uiError(w, http.StatusUnprocessableEntity, "E-UI-EVENT-END", errors.New("an end time needs a start time"))
-			return
-		}
-		dtstart = "DTSTART;VALUE=DATE:" + day.Format("20060102")
-		dtend = "DTEND;VALUE=DATE:" + day.AddDate(0, 0, 1).Format("20060102")
-	} else {
-		start, err := time.Parse("2006-01-02 15:04", r.FormValue("date")+" "+startText)
-		if err != nil {
-			uiError(w, http.StatusUnprocessableEntity, "E-UI-EVENT-TIME", errors.New("the start time is invalid"))
-			return
-		}
-		end := start.Add(time.Hour)
-		if endText != "" {
-			end, err = time.Parse("2006-01-02 15:04", r.FormValue("date")+" "+endText)
-			if err != nil || !end.After(start) {
-				uiError(w, http.StatusUnprocessableEntity, "E-UI-EVENT-END", errors.New("the end time must be after the start time"))
-				return
-			}
-		}
-		// Floating local time (no zone): the event happens at this wall-clock
-		// time wherever the user is, which is what the form asked for.
-		dtstart = "DTSTART:" + start.Format("20060102T150405")
-		dtend = "DTEND:" + end.Format("20060102T150405")
 	}
 	uid := rand.Text()
 	data := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//caldav-server//web ui//EN\r\nBEGIN:VEVENT\r\n" +
@@ -370,6 +357,37 @@ func (s *server) uiAddEvent(w http.ResponseWriter, r *http.Request, user string,
 		return
 	}
 	s.renderEvents(w, r.Context(), user, past, "E-UI-DB-ADD-EVENTS", clearError)
+}
+
+// formTimes reads the date, start and end fields of an event form as
+// DTSTART/DTEND lines. Times are floating local time (no zone): the event
+// happens at this wall-clock time wherever the user is, which is what the
+// form asked for.
+func formTimes(r *http.Request) (dtstart, dtend string, status int, code string, err error) {
+	bad := http.StatusUnprocessableEntity
+	day, err := time.Parse("2006-01-02", r.FormValue("date"))
+	if err != nil {
+		return "", "", bad, "E-UI-EVENT-DATE", errors.New("the date is missing or invalid")
+	}
+	startText, endText := r.FormValue("start"), r.FormValue("end")
+	if startText == "" {
+		if endText != "" {
+			return "", "", bad, "E-UI-EVENT-END", errors.New("an end time needs a start time")
+		}
+		return "DTSTART;VALUE=DATE:" + day.Format("20060102"), "DTEND;VALUE=DATE:" + day.AddDate(0, 0, 1).Format("20060102"), 0, "", nil
+	}
+	start, err := time.Parse("2006-01-02 15:04", r.FormValue("date")+" "+startText)
+	if err != nil {
+		return "", "", bad, "E-UI-EVENT-TIME", errors.New("the start time is invalid")
+	}
+	end := start.Add(time.Hour)
+	if endText != "" {
+		end, err = time.Parse("2006-01-02 15:04", r.FormValue("date")+" "+endText)
+		if err != nil || !end.After(start) {
+			return "", "", bad, "E-UI-EVENT-END", errors.New("the end time must be after the start time")
+		}
+	}
+	return "DTSTART:" + start.Format("20060102T150405"), "DTEND:" + end.Format("20060102T150405"), 0, "", nil
 }
 
 // insertEvent holds the write lock only for the write, not for re-rendering.
@@ -701,12 +719,23 @@ a { color: var(--accent); }
 button.secondary { font: inherit; font-size: .85rem; background: var(--accent-soft); color: var(--accent); border: 0; border-radius: 8px; padding: .4rem .8rem; cursor: pointer; }
 .device button.remove { font: inherit; line-height: 1; background: none; border: 0; border-radius: 6px; color: var(--muted); padding: .3rem .45rem; cursor: pointer; }
 .device button.remove:hover, .device button.remove:focus-visible { background: var(--danger-soft); color: var(--danger); }
+.suggestions h2 { font-size: .95rem; margin: 0 0 .5rem; }
+.suggestions:has(form, .msg-error) { margin-bottom: 2rem; }
+form.suggestion { display: grid; gap: .6rem; margin-bottom: .6rem; border-color: var(--accent); }
+form.suggestion p { margin: 0; }
+form.suggestion .context { font-size: .85rem; overflow-wrap: anywhere; }
+form.suggestion .fields { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .6rem; }
+form.suggestion .title { grid-column: 1 / -1; }
+form.suggestion .actions { justify-content: flex-end; }
+@media (max-width: 30rem) { form.suggestion .fields { grid-template-columns: 1fr 1fr; } form.suggestion .date { grid-column: 1 / -1; } }
+.msg-error { color: var(--danger); font-size: .85rem; margin: .4rem 0 0; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
 <div class="wrap">
 <header><h1>Calendar</h1><span class="user">{{.User}}</span></header>
 <div id="error" role="alert"></div>
+{{template "suggestions" .Suggestions}}
 <form class="add card" autocomplete="off" hx-post="{{.Events.URL}}" hx-target="#events" hx-swap="outerHTML"
       hx-on:htmx:after:request="event.detail.ctx.response?.status < 400 && this.reset()">
 <label class="title">Title<input name="summary" required placeholder="What's happening?"></label>
@@ -832,7 +861,7 @@ button.secondary { font: inherit; font-size: .85rem; background: var(--accent-so
 </html>
 {{end}}
 
-{{define "events"}}<section id="events" hx-get="{{.PollURL}}" hx-trigger="every 10s" hx-swap="outerHTML">
+{{define "events"}}<section id="events" hx-get="{{.PollURL}}" hx-trigger="every 10s" hx-swap="outerHTML"{{if .OOB}} hx-swap-oob="true"{{end}}>
 {{range .Days}}<div class="day{{if .Today}} today{{end}}">
 <h2>{{.Label}}{{if .Date}} <span>{{.Date}}</span>{{end}}</h2>
 <ul>{{range .Rows}}<li class="event{{if .Past}} past{{end}}"><span class="time">{{.Time}}</span><div class="body"><div class="summary">{{.Summary}}</div>{{if .Detail}}<div class="detail">{{.Detail}}</div>{{end}}</div><button hx-delete="{{.DeleteURL}}" hx-target="#events" hx-swap="outerHTML" hx-confirm="Delete “{{.Summary}}”?" aria-label="Delete {{.Summary}}">✕</button></li>{{end}}</ul>
