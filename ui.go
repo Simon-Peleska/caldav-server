@@ -470,10 +470,13 @@ func (s *server) deleteEvent(ctx context.Context, user, name string) (string, er
 
 type eventInfo struct {
 	summary    string
+	location   string
 	start, end time.Time
 	allDay     bool
 	zone       string // "" for floating times, "UTC", or the TZID
 	repeats    bool
+	flexible   bool      // a task the server placed (X-COACH-FLEXIBLE)
+	free       bool      // marked free (TRANSP:TRANSPARENT) or cancelled
 	triggers   []trigger // of the event's VALARMs
 }
 
@@ -515,6 +518,8 @@ func parseEvent(data []byte) eventInfo {
 		switch name {
 		case "SUMMARY":
 			ev.summary = unescapeText(value)
+		case "LOCATION":
+			ev.location = unescapeText(value)
 		case "DTSTART":
 			ev.start, ev.allDay, ev.zone = parseTime(value, params)
 		case "DTEND":
@@ -523,6 +528,12 @@ func parseEvent(data []byte) eventInfo {
 			due.start, due.allDay, due.zone = parseTime(value, params)
 		case "RRULE", "RDATE":
 			ev.repeats = true
+		case "X-COACH-FLEXIBLE":
+			ev.flexible = strings.EqualFold(value, "TRUE")
+		case "TRANSP":
+			ev.free = ev.free || strings.EqualFold(value, "TRANSPARENT")
+		case "STATUS":
+			ev.free = ev.free || strings.EqualFold(value, "CANCELLED")
 		}
 	}
 	if ev.start.IsZero() && !due.start.IsZero() {

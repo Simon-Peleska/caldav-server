@@ -307,6 +307,9 @@ func (s *server) announceOnSignal(ctx context.Context, sg suggestion) {
 	if sg.Location != "" {
 		text += " · " + sg.Location
 	}
+	if sg.Kind == "event" && formInKernzeit(sg.eventTimes()) {
+		text += "\n⚠️ " + kernzeitNote
+	}
 	if sg.Replaces != "" {
 		text += "\n" + s.replacedNote(ctx, s.msg.user, sg.Replaces)
 	}
@@ -483,6 +486,9 @@ func (s *server) handleReply(data *signalData) {
 	log.Printf("signal: approved suggestion %s %q", uid, sg.Title)
 	if !fits {
 		when += " (no free slot before the deadline, so at the deadline)"
+	}
+	if formInKernzeit(date, start, end) {
+		when += "\n⚠️ " + kernzeitNote
 	}
 	s.notifyOnSignal(ctx, "confirmation", "✅ Added: "+sg.Title+", "+when)
 }

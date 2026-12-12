@@ -449,3 +449,21 @@ func TestSignalNotifyGroupMissing(t *testing.T) {
 		t.Errorf("page doesn't show the unreachable daemon:\n%s", page)
 	}
 }
+
+func TestSignalWarnsAboutKernzeit(t *testing.T) {
+	s, _, model := newMsgTestServer(t)
+	f := fakeSignalDaemon(t, s)
+	ctx := context.Background()
+	day := nextWorkday(time.Now())
+	store(t, s, "anna", "1", "Anna", "Elternsprechtag um 11?", false)
+	model.answer(items(item("event", "Elternsprechtag", day.Format("2006-01-02")+"T11:00", "", 1, "")))
+	s.processChats(ctx, time.Now().Add(3*time.Minute))
+	event := f.next(t)
+	if !strings.Contains(event.text, "⚠️ "+kernzeitNote) {
+		t.Errorf("announcement lacks the Kernzeit warning:\n%s", event.text)
+	}
+	s.handleSignalLine(ctx, []byte(inKalender(f.ts.Load()+1, fmt.Sprintf(`"message":null,"reaction":{"emoji":"👍","targetSentTimestamp":%d,"isRemove":false}`, event.ts))))
+	if got := f.next(t).text; !strings.HasPrefix(got, "✅ Added: Elternsprechtag") || !strings.Contains(got, "⚠️ "+kernzeitNote) {
+		t.Errorf("answer to 👍 is %q", got)
+	}
+}

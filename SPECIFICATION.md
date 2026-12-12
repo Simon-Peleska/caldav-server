@@ -17,6 +17,9 @@ It has two parts:
   - Event alarms go out as notifications.
   - Per-device status and test buttons; failures are never silent.
 - `POST /~/api/notify` for external callers.
+- **Work hours:** the user works Mon–Fri about 09:00–17:00; days off are Austrian public holidays, 24 December, and bridge days (the Monday before a Tuesday holiday, the Friday after a Thursday one). The Kernzeit, 10:00–14:00, the user has to be at work.
+  - Every appointment that overlaps work hours is mailed to the work address as a calendar invitation with an `.ics` file, so colleagues see the user is away. Changes send an update, deletions a cancellation. The address is a secret (kept in Proton Pass, copied to the server once).
+  - Suggestions inside the Kernzeit are flagged, on the page and in Signal, before the user approves them.
 
 ## Messages (partly built)
 

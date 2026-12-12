@@ -20,6 +20,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	netmail "net/mail"
 	"os"
 	"slices"
 	"strconv"
@@ -111,6 +112,10 @@ type msgConfig struct {
 	mailUser, mailPass string
 	mail               *sourceStatus // nil without email
 	mailCatchingUp     atomic.Bool
+	workEmail          string        // gets appointments in work hours (work.go); "" = none
+	mailSMTP           string        // host:port of Bridge's SMTP, for workEmail
+	work               *sourceStatus // nil without workEmail
+	workRetryAt        time.Time     // only touched by workLoop
 }
 
 func loadMsgConfig() (*msgConfig, error) {
@@ -136,6 +141,19 @@ func loadMsgConfig() (*msgConfig, error) {
 			return nil, errors.New("MAIL_IMAP is set but MAIL_USER or MAIL_PASSWORD is not")
 		}
 		c.mail = &sourceStatus{name: "Email", since: time.Now()}
+	}
+	if c.workEmail = os.Getenv("WORK_EMAIL"); c.workEmail != "" {
+		c.mailSMTP, c.mailUser, c.mailPass = os.Getenv("MAIL_SMTP"), os.Getenv("MAIL_USER"), os.Getenv("MAIL_PASSWORD")
+		if c.mailSMTP == "" || c.mailUser == "" || c.mailPass == "" {
+			return nil, errors.New("WORK_EMAIL is set but MAIL_SMTP, MAIL_USER or MAIL_PASSWORD is not")
+		}
+		// Both end up in mail headers.
+		for _, a := range []string{c.workEmail, c.mailUser} {
+			if parsed, err := netmail.ParseAddress(a); err != nil || parsed.Address != a {
+				return nil, fmt.Errorf("WORK_EMAIL and MAIL_USER must be plain email addresses, %q is not", a)
+			}
+		}
+		c.work = &sourceStatus{name: "Work email", since: time.Now()}
 	}
 	tokenFile := os.Getenv("INFERENCE_TOKEN_FILE")
 	if tokenFile == "" {
@@ -227,7 +245,7 @@ func (st *sourceStatus) version() string {
 // statuses lists the configured sources.
 func (c *msgConfig) statuses() []*sourceStatus {
 	var all []*sourceStatus
-	for _, st := range []*sourceStatus{c.signal, c.mail} {
+	for _, st := range []*sourceStatus{c.signal, c.mail, c.work} {
 		if st != nil {
 			all = append(all, st)
 		}
@@ -1016,6 +1034,9 @@ func (s *server) loadSuggestionsView(ctx context.Context, user string, now time.
 			if !fits {
 				view.Note += ". No free slot before the deadline, so it's placed at the deadline"
 			}
+		}
+		if formInKernzeit(view.Date, view.Start, view.End) {
+			view.Note = strings.TrimPrefix(view.Note+". ", ". ") + kernzeitNote
 		}
 		if sg.Replaces != "" {
 			view.Note = strings.TrimPrefix(view.Note+". ", ". ") + s.replacedNote(ctx, user, sg.Replaces)

@@ -112,6 +112,10 @@ func main() {
 			log.Printf("mail: checking %s as %s every %s", s.msg.mailIMAP, s.msg.mailUser, mailEvery)
 			go s.mailLoop()
 		}
+		if s.msg.work != nil {
+			log.Printf("work: mailing appointments in work hours to the work address through %s", s.msg.mailSMTP)
+			go s.workLoop()
+		}
 	}
 	srv := &http.Server{
 		Addr:              addr,
@@ -141,7 +145,7 @@ func openDB(path string) (*sql.DB, error) {
 	// them around instead of letting database/sql close and reopen them.
 	db.SetMaxOpenConns(8)
 	db.SetMaxIdleConns(8)
-	if _, err := db.Exec(schema + pushSchema + msgSchema + mailSchema); err != nil {
+	if _, err := db.Exec(schema + pushSchema + msgSchema + mailSchema + workSchema); err != nil {
 		db.Close()
 		return nil, err
 	}

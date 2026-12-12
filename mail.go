@@ -75,11 +75,8 @@ func (s *server) loginMail(deadline time.Duration) (*imapclient.Client, string, 
 	}
 	conn.SetDeadline(time.Now().Add(deadline))
 	host, _, _ := net.SplitHostPort(addr)
-	ip := net.ParseIP(host)
-	// Proton Mail Bridge only listens on loopback, with a self-signed certificate.
-	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
 	c, err := imapclient.NewStartTLS(conn, &imapclient.Options{
-		TLSConfig:   &tls.Config{ServerName: host, InsecureSkipVerify: loopback},
+		TLSConfig:   &tls.Config{ServerName: host, InsecureSkipVerify: isLoopback(host)},
 		WordDecoder: &mime.WordDecoder{CharsetReader: charset.Reader},
 	})
 	if err != nil {
@@ -174,7 +171,7 @@ func (s *server) fetchMail(c *imapclient.Client, mailbox string, fromMe bool, ui
 			log.Printf("mail: %s UID %d came without a body, skipped", mailbox, buf.UID)
 			continue
 		}
-		m, skip, err := mailMessage(buf.BodySection[0].Bytes, fromMe)
+		m, skip, err := mailMessage(buf.BodySection[0].Bytes, fromMe, s.msg.workEmail)
 		if err != nil {
 			err = fmt.Errorf("%s UID %d: %w", mailbox, buf.UID, err)
 			log.Printf("E-MAIL-PARSE mail: unreadable message, skipped: %v", err)
@@ -305,7 +302,7 @@ func (s *server) saveMailState(ctx context.Context, mailbox string, validity uin
 
 // mailMessage turns a raw email into a chat message. skip says why a message
 // is not worth reading (no text).
-func mailMessage(raw []byte, fromMe bool) (m chatMessage, skip string, err error) {
+func mailMessage(raw []byte, fromMe bool, workEmail string) (m chatMessage, skip string, err error) {
 	r, err := mail.CreateReader(bytes.NewReader(raw))
 	if err != nil {
 		return m, "", err
@@ -333,6 +330,7 @@ func mailMessage(raw []byte, fromMe bool) (m chatMessage, skip string, err error
 	}
 
 	var plain, htmlText string
+	calendarMethod := ""
 	for {
 		p, err := r.NextPart()
 		if err == io.EOF {
@@ -349,7 +347,10 @@ func mailMessage(raw []byte, fromMe bool) (m chatMessage, skip string, err error
 		if !ok {
 			continue
 		}
-		ct, _, _ := inline.ContentType() // text/plain when missing
+		ct, params, _ := inline.ContentType() // text/plain when missing
+		if ct == "text/calendar" {
+			calendarMethod = strings.ToUpper(params["method"])
+		}
 		body, readErr := io.ReadAll(p.Body)
 		if readErr != nil && len(raw) >= mailMaxBytes {
 			log.Printf("mail: %s part cut off at %d bytes: %v", ct, mailMaxBytes, readErr)
@@ -365,6 +366,18 @@ func mailMessage(raw []byte, fromMe bool) (m chatMessage, skip string, err error
 		}
 		if readErr != nil {
 			break
+		}
+	}
+	// The invitations sent to the work address (work.go) come back through the
+	// Sent folder, and the work calendar may answer them: neither is news. A
+	// real invitation from work (method REQUEST) is still read.
+	if calendarMethod != "" && workEmail != "" {
+		isWork := func(field string) bool {
+			list, _ := h.AddressList(field)
+			return slices.ContainsFunc(list, func(a *mail.Address) bool { return strings.EqualFold(a.Address, workEmail) })
+		}
+		if fromMe && isWork("To") || calendarMethod == "REPLY" && isWork("From") {
+			return m, "a calendar mail between you and your work address", nil
 		}
 	}
 	m.Text = truncate(stripQuotes(cmp.Or(plain, htmlText)), msgMaxText)
