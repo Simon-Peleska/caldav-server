@@ -169,7 +169,7 @@ func TestUIDayWeekAndMonthViews(t *testing.T) {
 	}
 	resp, body = uiDo(t, ts, "alice", "GET", "/~/?view=month&date=2030-01-15", nil)
 	expectUIStatus(t, "month page", resp, body, http.StatusOK)
-	for _, want := range []string{`<h2>January 2030</h2>`, `class="on">Month</a>`, `<div class="cell outside"><a class="num" href="/~/?date=2029-12-31&amp;view=day">31</a>`,
+	for _, want := range []string{`<h2>January 2030</h2>`, `class="on">Month</a>`, `<div class="cell outside" data-add="2029-12-31"><a class="num" href="/~/?date=2029-12-31&amp;view=day">31</a>`,
 		`href="/~/?date=2029-12-01&amp;view=month"`, `href="/~/?date=2030-02-01&amp;view=month"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("month page lacks %q:\n%s", want, body)
@@ -186,7 +186,8 @@ func TestUIDayWeekAndMonthViews(t *testing.T) {
 	resp, body = uiDo(t, ts, "alice", "GET", "/~/?view=day&date=2030-01-15", nil)
 	expectUIStatus(t, "day page", resp, body, http.StatusOK)
 	for _, want := range []string{`<h2>Tuesday, 15 January 2030</h2>`, `class="on">Day</a>`, `<div class="week" style="--days:1">`,
-		`href="/~/?date=2030-01-14&amp;view=day"`, `href="/~/?date=2030-01-16&amp;view=day"`, `hx-get="/~/event?date=2030-01-15&amp;view=day"`} {
+		`href="/~/?date=2030-01-14&amp;view=day"`, `href="/~/?date=2030-01-16&amp;view=day"`, `hx-get="/~/event?date=2030-01-15&amp;view=day"`,
+		`<div class="allday" data-add="2030-01-15">`, `<div class="col" data-add="2030-01-15">`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("day page lacks %q:\n%s", want, body)
 		}

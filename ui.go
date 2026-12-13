@@ -68,7 +68,7 @@ func (s *server) ui(w http.ResponseWriter, r *http.Request, user string) {
 	case "GET /~/events":
 		s.uiPoll(w, r, user, view)
 	case "GET /~/event":
-		log.Printf("ui %s: open event %q", user, r.URL.Query().Get("name"))
+		log.Printf("ui %s: open event %q at %q", user, r.URL.Query().Get("name"), r.URL.Query().Get("at"))
 		s.uiEventForm(w, r, user, view)
 	case "POST /~/events":
 		log.Printf("ui %s: add event", user)
@@ -781,17 +781,17 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
 .week .head.today b { color: var(--accent); }
 .week .label, .week .allday { position: sticky; top: var(--head); z-index: 2; background: var(--card); }
 .week .label { font-size: .7rem; color: var(--muted); padding: .3rem .2rem; border-bottom: 1px solid var(--line); }
-.week .allday { border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 2px; display: grid; gap: 2px; align-content: start; min-width: 0; }
+.week .allday { touch-action: manipulation; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 2px; display: grid; gap: 2px; align-content: start; min-width: 0; }
 .week .hours { display: grid; grid-template-rows: repeat(24, 1fr); }
 .week .hours span { font-size: .7rem; color: var(--muted); text-align: right; padding-right: .3rem; transform: translateY(-.45rem); }
 .week .hours span:first-child { visibility: hidden; }
-.week .col { position: relative; border-left: 1px solid var(--line); background-image: linear-gradient(to bottom, var(--line) 0 1px, transparent 1px); background-size: 100% calc(100% / 24); }
+.week .col { touch-action: manipulation; position: relative; border-left: 1px solid var(--line); background-image: linear-gradient(to bottom, var(--line) 0 1px, transparent 1px); background-size: 100% calc(100% / 24); }
 .week .col.today { background-color: color-mix(in srgb, var(--accent-soft) 40%, transparent); }
 .week .col .item { position: absolute; white-space: normal; border: 1px solid var(--card); border-left: 3px solid var(--accent); }
 .week .now { position: absolute; left: 0; right: 0; border-top: 2px solid var(--danger); }
 .month { display: grid; grid-template-columns: repeat(7, minmax(4.5rem, 1fr)); grid-auto-rows: minmax(6.5rem, 1fr); grid-template-rows: auto; min-height: 100%; }
 .month .wd { text-align: center; font-size: .8rem; color: var(--muted); padding: .3rem; }
-.month .cell { min-width: 0; overflow: hidden; border-top: 1px solid var(--line); border-left: 1px solid var(--line); padding: .25rem; display: grid; gap: 2px; align-content: start; }
+.month .cell { touch-action: manipulation; min-width: 0; overflow: hidden; border-top: 1px solid var(--line); border-left: 1px solid var(--line); padding: .25rem; display: grid; gap: 2px; align-content: start; }
 .month .cell:nth-child(7n+1) { border-left: 0; }
 .month .cell.outside { background: var(--bg); }
 .month .num { justify-self: start; font-size: .8rem; text-decoration: none; color: var(--text); padding: 0 .35rem; border-radius: 999px; }
@@ -828,6 +828,20 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
   dialog.addEventListener("click", e => { if (e.target === dialog && downOnBackdrop) dialog.close(); });
   dialog.addEventListener("close", () => header.after(error));
 
+  const newButton = document.querySelector("header .primary");
+  document.addEventListener("dblclick", e => {
+    const slot = e.target.closest("[data-add]");
+    if (!slot || e.target.closest(".item, a")) return;
+    let at = slot.dataset.add;
+    if (slot.classList.contains("col")) {
+      const half = Math.floor((e.clientY - slot.getBoundingClientRect().top) / slot.offsetHeight * 48);
+      const minutes = Math.min(Math.max(half, 0), 47) * 30;
+      at += "T" + String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0");
+    }
+    getSelection().removeAllRanges();
+    htmx.ajax("GET", newButton.getAttribute("hx-get") + "&at=" + encodeURIComponent(at), {source: newButton, target: "#event-body", swap: "innerHTML"});
+  });
+
   // The week scrolls inside the page: start at 07:00, and keep the place when a poll re-renders it.
   let top = null;
   const place = () => {
@@ -861,13 +875,13 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
 
 {{define "week"}}<div class="grid-scroll"><div class="week" style="--days:{{len .Days}}">
 <div class="corner"></div>{{range .Days}}<div class="head{{if .Today}} today{{end}}">{{.Weekday}} <b>{{.Num}}</b></div>{{end}}
-<div class="label">all day</div>{{range .Days}}<div class="allday">{{range .AllDay}}<div class="item{{if .Past}} past{{end}}" title="{{.Title}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0">{{.Summary}}</div>{{end}}</div>{{end}}
+<div class="label">all day</div>{{range .Days}}<div class="allday" data-add="{{.Date}}">{{range .AllDay}}<div class="item{{if .Past}} past{{end}}" title="{{.Title}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0">{{.Summary}}</div>{{end}}</div>{{end}}
 <div class="hours">{{range .Hours}}<span>{{.}}</span>{{end}}</div>
-{{range .Days}}<div class="col{{if .Today}} today{{end}}">{{range .Timed}}<div class="item{{if .Past}} past{{end}}" style="top:{{printf "%.3f" .Top}}%;height:{{printf "%.3f" .Height}}%;left:{{printf "%.3f" .Left}}%;width:{{printf "%.3f" .Width}}%" title="{{.Title}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0">{{if .Time}}<span>{{.Time}}</span> {{end}}{{.Summary}}</div>{{end}}{{if .ShowNow}}<div class="now" style="top:{{printf "%.3f" .NowTop}}%"></div>{{end}}</div>{{end}}
+{{range .Days}}<div class="col{{if .Today}} today{{end}}" data-add="{{.Date}}">{{range .Timed}}<div class="item{{if .Past}} past{{end}}" style="top:{{printf "%.3f" .Top}}%;height:{{printf "%.3f" .Height}}%;left:{{printf "%.3f" .Left}}%;width:{{printf "%.3f" .Width}}%" title="{{.Title}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0">{{if .Time}}<span>{{.Time}}</span> {{end}}{{.Summary}}</div>{{end}}{{if .ShowNow}}<div class="now" style="top:{{printf "%.3f" .NowTop}}%"></div>{{end}}</div>{{end}}
 </div></div>{{end}}
 
 {{define "month"}}<div class="grid-scroll"><div class="month">
 {{range .Weekdays}}<div class="wd">{{.}}</div>{{end}}
-{{range .Days}}<div class="cell{{if .Outside}} outside{{end}}{{if .Today}} today{{end}}"><a class="num" href="{{.Link}}">{{.Num}}</a>{{range .Items}}<div class="item{{if .Past}} past{{end}}" title="{{.Title}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0">{{if .Time}}<span>{{.Time}}</span> {{end}}{{.Summary}}</div>{{end}}{{if .More}}<a class="more" href="{{.Link}}">+{{.More}} more</a>{{end}}</div>{{end}}
+{{range .Days}}<div class="cell{{if .Outside}} outside{{end}}{{if .Today}} today{{end}}" data-add="{{.Date}}"><a class="num" href="{{.Link}}">{{.Num}}</a>{{range .Items}}<div class="item{{if .Past}} past{{end}}" title="{{.Title}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0">{{if .Time}}<span>{{.Time}}</span> {{end}}{{.Summary}}</div>{{end}}{{if .More}}<a class="more" href="{{.Link}}">+{{.More}} more</a>{{end}}</div>{{end}}
 </div></div>{{end}}
 `))

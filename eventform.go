@@ -46,6 +46,16 @@ func (s *server) uiEventForm(w http.ResponseWriter, r *http.Request, user string
 	f := eventForm{Interval: 1, Ends: "never"}
 	if name == "" {
 		day := addDate(view)
+		at := r.URL.Query().Get("at")
+		// Parsed in UTC: only the wall clock matters, and UTC has no DST gap to skip over.
+		if t, err := time.Parse("2006-01-02T15:04", at); err == nil {
+			day, f.Start = t, t.Format("15:04")
+			if end := t.Add(time.Hour); end.Day() == t.Day() {
+				f.End = end.Format("15:04")
+			}
+		} else if t, err := time.Parse("2006-01-02", at); err == nil {
+			day, f.AllDay = t, true
+		}
 		f.Heading, f.SaveURL, f.Date = "New event", view.link("/~/events", url.Values{}), day.Format("2006-01-02")
 		f.Weekdays = weekdayBoxes(day, "")
 		render(w, "eventform", f)

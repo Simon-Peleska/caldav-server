@@ -255,6 +255,7 @@ type gridItem struct {
 type gridDay struct {
 	date           time.Time
 	Weekday, Link  string
+	Date           string
 	Num            int
 	Today, Outside bool // Outside: in the month view, a day of the month before or after
 	AllDay, Timed  []gridItem
@@ -281,7 +282,7 @@ func buildGrid(v uiView, objs []resource, now time.Time) gridView {
 	index := map[string]int{}
 	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
 		index[d.Format("2006-01-02")] = len(g.Days)
-		g.Days = append(g.Days, gridDay{date: d, Weekday: d.Format("Mon"), Num: d.Day(), Link: pageURL("day", d),
+		g.Days = append(g.Days, gridDay{date: d, Weekday: d.Format("Mon"), Date: d.Format("2006-01-02"), Num: d.Day(), Link: pageURL("day", d),
 			Today: d.Equal(midnight(now)), Outside: v.Mode == "month" && d.Month() != v.Date.Month()})
 	}
 

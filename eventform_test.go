@@ -41,6 +41,28 @@ func TestUIEventDialogAddEditDelete(t *testing.T) {
 		t.Fatalf("new form offers delete or carries an etag:\n%s", body)
 	}
 
+	// A double click on the grid asks for the form at that time, or as all day on that date.
+	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=week&date=2099-03-04&at=2099-03-05T14:30", nil)
+	expectUIStatus(t, "new form at a time", resp, body, http.StatusOK)
+	expectAll(t, "new form at a time", body, `name="date" type="date" required value="2099-03-05"`,
+		`name="start" type="time" value="14:30"`, `name="end" type="time" value="15:30"`, `value="TH" checked>Thu`)
+	if strings.Contains(body, `name="allday" checked`) {
+		t.Fatalf("form at a time is all day:\n%s", body)
+	}
+	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=week&date=2099-03-04&at=2099-03-05T23:30", nil)
+	expectUIStatus(t, "new form late at night", resp, body, http.StatusOK)
+	expectAll(t, "new form late at night", body, `name="start" type="time" value="23:30"`, `name="end" type="time" value=""`)
+	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=month&date=2099-03-04&at=2099-03-20", nil)
+	expectUIStatus(t, "new all-day form", resp, body, http.StatusOK)
+	expectAll(t, "new all-day form", body, `name="date" type="date" required value="2099-03-20"`, `name="allday" checked`)
+	// Spring forward: the clock still reads 02:30–03:30, though 02:30 doesn't exist that day in Vienna.
+	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=week&date=2026-03-29&at=2026-03-29T02:30", nil)
+	expectUIStatus(t, "new form in the DST gap", resp, body, http.StatusOK)
+	expectAll(t, "new form in the DST gap", body, `name="start" type="time" value="02:30"`, `name="end" type="time" value="03:30"`)
+	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=week&date=2099-03-04&at=2099-13-40", nil)
+	expectUIStatus(t, "new form with a bad at", resp, body, http.StatusOK)
+	expectAll(t, "new form with a bad at", body, `name="date" type="date" required value="2099-03-04"`, `name="start" type="time" value=""`)
+
 	resp, body = uiDo(t, ts, "alice", "POST", "/~/events?view=list", url.Values{
 		"summary": {"Yoga"}, "location": {"Studio 2, Wien"}, "date": {"2099-03-02"}, "start": {"18:00"}, "end": {"19:30"},
 		"freq": {"WEEKLY"}, "interval": {"2"}, "byday": {"WE", "MO"}, "ends": {"count"}, "count": {"6"}})
