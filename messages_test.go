@@ -167,7 +167,7 @@ func TestMessagesBecomeCalendarEntriesAfterApproval(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("%d calendar objects before approval", n)
 	}
-	page := do(t, ts, "alice", "GET", "/~/", "")
+	page := do(t, ts, "alice", "GET", "/~/?view=list", "")
 	for _, want := range []string{"Suggested from your messages", "Zahnarzt", "Fotos an Anna schicken", "Signal · Anna", "Task, about 45 min"} {
 		if !strings.Contains(page.body, want) {
 			t.Errorf("page lacks %q", want)
@@ -192,7 +192,8 @@ func TestMessagesBecomeCalendarEntriesAfterApproval(t *testing.T) {
 		}
 	}
 	// The user moves the appointment before approving.
-	r := form(t, ts, "/~/suggestions/approve", url.Values{"uid": {event.UID}, "summary": {"Zahnarzt Dr. Weber"}, "date": {tomorrow}, "start": {"15:30"}, "end": {"16:15"}})
+	r := do(t, ts, "alice", "POST", "/~/suggestions/approve", url.Values{"uid": {event.UID}, "summary": {"Zahnarzt Dr. Weber"}, "date": {tomorrow}, "start": {"15:30"}, "end": {"16:15"}}.Encode(),
+		"Content-Type", "application/x-www-form-urlencoded", "HX-Current-URL", ts.URL+"/~/?view=list")
 	expectStatus(t, "approve event", r, http.StatusOK)
 	if !strings.Contains(r.body, `id="events"`) || !strings.Contains(r.body, "Zahnarzt Dr. Weber") {
 		t.Errorf("approve doesn't refresh the event list:\n%s", r.body)
@@ -208,8 +209,13 @@ func TestMessagesBecomeCalendarEntriesAfterApproval(t *testing.T) {
 	}
 
 	day := time.Now().AddDate(0, 0, 2).Format("2006-01-02")
-	r = form(t, ts, "/~/suggestions/approve", url.Values{"uid": {task.UID}, "summary": {task.Title}, "date": {day}, "start": {"10:00"}, "end": {"10:45"}})
+	// Approved from the week view: the refreshed section stays a week.
+	r = do(t, ts, "alice", "POST", "/~/suggestions/approve", url.Values{"uid": {task.UID}, "summary": {task.Title}, "date": {day}, "start": {"10:00"}, "end": {"10:45"}}.Encode(),
+		"Content-Type", "application/x-www-form-urlencoded", "HX-Current-URL", ts.URL+"/~/?view=week&date="+day)
 	expectStatus(t, "approve task", r, http.StatusOK)
+	if !strings.Contains(r.body, `<div class="week" style="--days:7">`) || !strings.Contains(r.body, task.Title) {
+		t.Errorf("approving from the week view doesn't answer with the week:\n%s", r.body)
+	}
 	if data := calendarObject(t, s, task.UID+".ics"); !strings.Contains(data, "X-COACH-FLEXIBLE:TRUE") {
 		t.Errorf("task isn't marked flexible:\n%s", data)
 	}
@@ -236,7 +242,7 @@ func TestMessageSuggestionsCanBeRejected(t *testing.T) {
 		t.Fatalf("%d open suggestions, want 1", len(open))
 	}
 
-	poll := do(t, ts, "alice", "GET", "/~/", "")
+	poll := do(t, ts, "alice", "GET", "/~/?view=list", "")
 	version := strings.Split(strings.Split(poll.body, `/~/suggestions?v=`)[1], `"`)[0]
 	expectStatus(t, "unchanged poll", do(t, ts, "alice", "GET", "/~/suggestions?v="+version, ""), http.StatusNoContent)
 

@@ -1163,7 +1163,7 @@ func (s *server) uiApprove(w http.ResponseWriter, r *http.Request, user string) 
 		return
 	}
 	log.Printf("ui %s: approved suggestion %s %q as %s", user, sg.UID, summary, object)
-	s.renderAfterDecision(w, ctx, user)
+	s.renderAfterDecision(w, ctx, user, pageViewOf(r.Header.Get("HX-Current-URL"), defaultMode(r)))
 }
 
 // approve writes the suggestion into the calendar, or, for one that moves an
@@ -1253,7 +1253,7 @@ func (s *server) uiReject(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	log.Printf("ui %s: rejected suggestion %s", user, r.FormValue("uid"))
-	s.renderAfterDecision(w, r.Context(), user)
+	s.renderAfterDecision(w, r.Context(), user, pageViewOf(r.Header.Get("HX-Current-URL"), defaultMode(r)))
 }
 
 // reject drops an open suggestion; false if it wasn't open (any more).
@@ -1270,9 +1270,9 @@ func (s *server) reject(ctx context.Context, user, uid string) (bool, error) {
 }
 
 // renderAfterDecision answers with the suggestions card, plus the event list
-// out of band so an approved entry shows at once.
-func (s *server) renderAfterDecision(w http.ResponseWriter, ctx context.Context, user string) {
-	events, err := s.loadEvents(ctx, user, false)
+// out of band so an approved entry shows at once, in the view the page shows.
+func (s *server) renderAfterDecision(w http.ResponseWriter, ctx context.Context, user string, view uiView) {
+	events, err := s.loadEvents(ctx, user, view)
 	if err != nil {
 		uiError(w, http.StatusInternalServerError, "E-MSG-UI-EVENTS", err)
 		return

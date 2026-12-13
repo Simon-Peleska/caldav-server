@@ -8,7 +8,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
 	_ "embed"
 	"errors"
@@ -53,20 +52,33 @@ func (s *server) ui(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-	past := r.FormValue("past") == "1"
+	// From the URL only: the add form has a "date" field of its own. Only the
+	// page picks its view by device; the section's requests always name it, but
+	// a page loaded before views existed polls without and expects the list.
+	fallback := "list"
+	if r.URL.Path == "/~/" {
+		fallback = defaultMode(r)
+	}
+	view := viewOf(r.URL.Query(), fallback)
 
 	switch r.Method + " " + r.URL.Path {
 	case "GET /~/":
-		log.Printf("ui %s: page", user)
-		s.uiPage(w, r, user, past)
+		log.Printf("ui %s: page %s %s", user, view.Mode, view.Date.Format("2006-01-02"))
+		s.uiPage(w, r, user, view)
 	case "GET /~/events":
-		s.uiPoll(w, r, user, past)
+		s.uiPoll(w, r, user, view)
+	case "GET /~/event":
+		log.Printf("ui %s: open event %q", user, r.URL.Query().Get("name"))
+		s.uiEventForm(w, r, user, view)
 	case "POST /~/events":
 		log.Printf("ui %s: add event", user)
-		s.uiAddEvent(w, r, user, past)
+		s.uiAddEvent(w, r, user, view)
+	case "PUT /~/events":
+		log.Printf("ui %s: edit event %s", user, r.URL.Query().Get("name"))
+		s.uiEditEvent(w, r, user, view)
 	case "DELETE /~/events":
 		log.Printf("ui %s: delete event %s", user, r.FormValue("name"))
-		s.uiDeleteEvent(w, r, user, past)
+		s.uiDeleteEvent(w, r, user, view)
 	case "GET /~/suggestions":
 		s.uiSuggestionsPoll(w, r, user)
 	case "POST /~/suggestions/approve":
@@ -101,30 +113,19 @@ func uiError(w http.ResponseWriter, status int, code string, err error) {
 	fmt.Fprintf(w, "<p><strong>%s</strong> %s</p>", code, html.EscapeString(err.Error()))
 }
 
-const clearError = `<div id="error" role="alert" hx-swap-oob="true"></div>`
-
-// eventsURL keeps the past toggle on every request the event list makes.
-func eventsURL(past bool, q url.Values) string {
-	if past {
-		q.Set("past", "1")
-	}
-	if len(q) == 0 {
-		return "/~/events"
-	}
-	return "/~/events?" + q.Encode()
-}
+const clearError = `<div id="error" role="alert" hx-swap-oob="innerHTML"></div>`
 
 // ── page ─────────────────────────────────────────────────────────────────────
 
 type pageView struct {
-	User, Today string
-	Past        bool
+	User        string
+	Grid        bool
 	Events      eventsView
 	Suggestions suggestionsView
 }
 
-func (s *server) uiPage(w http.ResponseWriter, r *http.Request, user string, past bool) {
-	events, err := s.loadEvents(r.Context(), user, past)
+func (s *server) uiPage(w http.ResponseWriter, r *http.Request, user string, view uiView) {
+	events, err := s.loadEvents(r.Context(), user, view)
 	if err != nil {
 		uiError(w, http.StatusInternalServerError, "E-UI-DB-PAGE-EVENTS", err)
 		return
@@ -134,8 +135,7 @@ func (s *server) uiPage(w http.ResponseWriter, r *http.Request, user string, pas
 		uiError(w, http.StatusInternalServerError, "E-MSG-UI-PAGE", err)
 		return
 	}
-	render(w, "page", pageView{User: user, Today: time.Now().Format("2006-01-02"),
-		Past: past, Events: events, Suggestions: suggestions})
+	render(w, "page", pageView{User: user, Grid: view.Mode != "list", Events: events, Suggestions: suggestions})
 }
 
 func render(w http.ResponseWriter, name string, data any, extra ...string) {
@@ -152,7 +152,7 @@ func render(w http.ResponseWriter, name string, data any, extra ...string) {
 }
 
 // uiPoll re-renders the event list only when the calendar's ctag moved.
-func (s *server) uiPoll(w http.ResponseWriter, r *http.Request, user string, past bool) {
+func (s *server) uiPoll(w http.ResponseWriter, r *http.Request, user string, view uiView) {
 	res := resource{kind: kCal, user: user, segs: []string{user, uiCal}}
 	found, err := s.load(r.Context(), &res, false)
 	if err != nil {
@@ -166,11 +166,11 @@ func (s *server) uiPoll(w http.ResponseWriter, r *http.Request, user string, pas
 	}
 	log.Printf("ui %s: calendar changed (found=%v), refreshing", user, found)
 	// No clearError here: a phone syncing must not wipe an error the user is reading.
-	s.renderEvents(w, r.Context(), user, past, "E-UI-DB-POLL-EVENTS")
+	s.renderEvents(w, r.Context(), user, view, "E-UI-DB-POLL-EVENTS")
 }
 
-func (s *server) renderEvents(w http.ResponseWriter, ctx context.Context, user string, past bool, code string, extra ...string) {
-	events, err := s.loadEvents(ctx, user, past)
+func (s *server) renderEvents(w http.ResponseWriter, ctx context.Context, user string, view uiView, code string, extra ...string) {
+	events, err := s.loadEvents(ctx, user, view)
 	if err != nil {
 		uiError(w, http.StatusInternalServerError, code, err)
 		return
@@ -190,11 +190,11 @@ const (
 )
 
 type eventRow struct {
-	group                            int
-	start                            time.Time
-	day                              string // start's date in the event's own zone, which is what the list shows
-	Time, Detail, Summary, DeleteURL string
-	Past                             bool
+	group                          int
+	start                          time.Time
+	day                            string // start's date in the event's own zone, which is what the list shows
+	Time, Detail, Summary, EditURL string
+	Past                           bool
 }
 
 type eventDay struct {
@@ -204,18 +204,31 @@ type eventDay struct {
 }
 
 type eventsView struct {
-	URL, PollURL string
-	Days         []eventDay
-	Hidden       int
-	Past         bool
-	OOB          bool // sent alongside another swap
+	URL, PollURL, NewURL string
+	Days                 []eventDay
+	Hidden               int
+	Past                 bool
+	OOB                  bool // sent alongside another swap
+
+	Mode, Title                        string
+	DayURL, WeekURL, MonthURL, ListURL string
+	TodayURL, PrevURL, NextURL         string
+	Grid                               gridView
 }
 
 // loadEvents reads the UI calendar's ctag and objects and groups them into
-// days. Past events are counted but left out unless asked for. A missing
-// calendar (deleted over CalDAV a moment ago) is just an empty list.
-func (s *server) loadEvents(ctx context.Context, user string, past bool) (eventsView, error) {
-	v := eventsView{URL: eventsURL(past, url.Values{}), Past: past}
+// days, or lays them out in a day, week or month grid. Past events are counted but
+// left out of the list unless asked for. A missing calendar (deleted over
+// CalDAV a moment ago) is just an empty list.
+func (s *server) loadEvents(ctx context.Context, user string, view uiView) (eventsView, error) {
+	now := time.Now()
+	v := eventsView{URL: view.link("/~/events", url.Values{}), NewURL: view.link("/~/event", url.Values{}), Past: view.Past, Mode: view.Mode,
+		DayURL: pageURL("day", view.Date), WeekURL: pageURL("week", view.Date), MonthURL: pageURL("month", view.Date),
+		ListURL: pageURL("list", now), TodayURL: pageURL(view.Mode, now)}
+	if view.Mode != "list" {
+		title, prev, next := gridTitle(view)
+		v.Title, v.PrevURL, v.NextURL = title, pageURL(view.Mode, prev), pageURL(view.Mode, next)
+	}
 	res := resource{kind: kCal, user: user, segs: []string{user, uiCal}}
 	// ctag first: if an edit lands between the two reads, the list is newer
 	// than the ctag and the next poll simply renders it again.
@@ -223,21 +236,23 @@ func (s *server) loadEvents(ctx context.Context, user string, past bool) (events
 	if err != nil {
 		return v, err
 	}
-	v.PollURL = eventsURL(past, url.Values{"ctag": {strconv.FormatInt(res.ctag, 10)}})
-	if !found {
+	v.PollURL = view.link("/~/events", url.Values{"ctag": {strconv.FormatInt(res.ctag, 10)}})
+	var objs []resource
+	if found {
+		if objs, err = s.children(ctx, res, true); err != nil {
+			return v, err
+		}
+	}
+	if view.Mode != "list" {
+		v.Grid = buildGrid(view, objs, now)
 		return v, nil
 	}
-	objs, err := s.children(ctx, res, true)
-	if err != nil {
-		return v, err
-	}
-	now := time.Now()
 	var rows []eventRow
 	for _, o := range objs {
 		ev := parseEvent(o.obj.data)
 		// Recurrences aren't expanded, so a series is never treated as over.
 		isPast := !ev.start.IsZero() && !ev.repeats && ev.ends().Before(now)
-		if isPast && !past {
+		if isPast && !view.Past {
 			v.Hidden++
 			continue
 		}
@@ -261,7 +276,7 @@ func (s *server) loadEvents(ctx context.Context, user string, past bool) (events
 		}
 		rows = append(rows, eventRow{group: group, start: ev.start, day: ev.start.Format("2006-01-02"),
 			Time: clock, Detail: detail, Summary: summary, Past: isPast,
-			DeleteURL: eventsURL(past, url.Values{"name": {o.segs[2]}})})
+			EditURL: view.link("/~/event", url.Values{"name": {o.segs[2]}})})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
@@ -309,32 +324,6 @@ func dayLabel(start, now time.Time) (label, date string, today bool) {
 		return "Yesterday", date, false
 	}
 	return start.Format("Monday"), date, false
-}
-
-func (s *server) uiAddEvent(w http.ResponseWriter, r *http.Request, user string, past bool) {
-	summary := strings.TrimSpace(r.FormValue("summary"))
-	if summary == "" {
-		uiError(w, http.StatusUnprocessableEntity, "E-UI-EVENT-SUMMARY", errors.New("the event needs a title"))
-		return
-	}
-	dtstart, dtend, status, code, err := formTimes(r)
-	if err != nil {
-		uiError(w, status, code, err)
-		return
-	}
-	uid := rand.Text()
-	data := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//caldav-server//web ui//EN\r\nBEGIN:VEVENT\r\n" +
-		"UID:" + uid + "\r\n" +
-		"DTSTAMP:" + time.Now().UTC().Format("20060102T150405Z") + "\r\n" +
-		dtstart + "\r\n" + dtend + "\r\n" +
-		foldLine("SUMMARY:"+escapeText(summary)) +
-		"END:VEVENT\r\nEND:VCALENDAR\r\n"
-
-	if status, code, err := s.insertEvent(r.Context(), user, uid+".ics", []byte(data)); err != nil {
-		uiError(w, status, code, err)
-		return
-	}
-	s.renderEvents(w, r.Context(), user, past, "E-UI-DB-ADD-EVENTS", clearError)
 }
 
 // formTimes reads the date, start and end fields of an event form as
@@ -405,7 +394,7 @@ func (s *server) insertEvent(ctx context.Context, user, name string, data []byte
 	return 0, "", nil
 }
 
-func (s *server) uiDeleteEvent(w http.ResponseWriter, r *http.Request, user string, past bool) {
+func (s *server) uiDeleteEvent(w http.ResponseWriter, r *http.Request, user string, view uiView) {
 	name := r.FormValue("name")
 	if !validName.MatchString(name) || !strings.HasSuffix(name, ".ics") {
 		uiError(w, http.StatusBadRequest, "E-UI-BAD-EVENT", fmt.Errorf("invalid event name %q", name))
@@ -415,7 +404,7 @@ func (s *server) uiDeleteEvent(w http.ResponseWriter, r *http.Request, user stri
 		uiError(w, http.StatusInternalServerError, code, err)
 		return
 	}
-	s.renderEvents(w, r.Context(), user, past, "E-UI-DB-DEL-EVENTS", clearError)
+	s.renderEvents(w, r.Context(), user, view, "E-UI-DB-DEL-EVENTS", clearError)
 }
 
 func (s *server) deleteEvent(ctx context.Context, user, name string) (string, error) {
@@ -451,6 +440,9 @@ type eventInfo struct {
 	allDay     bool
 	zone       string // "" for floating times, "UTC", or the TZID
 	repeats    bool
+	rrule      string
+	exdates    []time.Time
+	todo       bool      // a VTODO, not a VEVENT
 	flexible   bool      // a task the server placed (X-COACH-FLEXIBLE)
 	free       bool      // marked free (TRANSP:TRANSPARENT) or cancelled
 	triggers   []trigger // of the event's VALARMs
@@ -464,6 +456,7 @@ func parseEvent(data []byte) eventInfo {
 	unfolded := strings.NewReplacer("\r\n ", "", "\r\n\t", "", "\n ", "", "\n\t", "").Replace(string(data))
 	var ev eventInfo
 	var due eventInfo
+	var duration string
 	var components []string
 	for _, line := range strings.Split(unfolded, "\n") {
 		name, params, value, ok := splitProperty(strings.TrimRight(line, "\r"))
@@ -472,6 +465,7 @@ func parseEvent(data []byte) eventInfo {
 		}
 		if name == "BEGIN" {
 			components = append(components, strings.ToUpper(value))
+			ev.todo = ev.todo || strings.EqualFold(value, "VTODO")
 			continue
 		}
 		if name == "END" {
@@ -500,16 +494,34 @@ func parseEvent(data []byte) eventInfo {
 			ev.start, ev.allDay, ev.zone = parseTime(value, params)
 		case "DTEND":
 			ev.end, _, _ = parseTime(value, params)
+		case "DURATION":
+			duration = value
 		case "DUE":
 			due.start, due.allDay, due.zone = parseTime(value, params)
-		case "RRULE", "RDATE":
+		case "RRULE":
+			ev.repeats, ev.rrule = true, value
+		case "RDATE":
 			ev.repeats = true
+		case "EXDATE":
+			for _, v := range strings.Split(value, ",") {
+				t, _, _ := parseTime(v, params)
+				ev.exdates = append(ev.exdates, t)
+			}
 		case "X-COACH-FLEXIBLE":
 			ev.flexible = strings.EqualFold(value, "TRUE")
 		case "TRANSP":
 			ev.free = ev.free || strings.EqualFold(value, "TRANSPARENT")
 		case "STATUS":
 			ev.free = ev.free || strings.EqualFold(value, "CANCELLED")
+		}
+	}
+	if d, ok := parseDuration(duration); ok && d > 0 && ev.end.IsZero() && !ev.start.IsZero() {
+		// Days of a duration are calendar days, whatever DST does.
+		days, rest := int(d/(24*time.Hour)), d%(24*time.Hour)
+		if ev.allDay {
+			ev.end = ev.start.AddDate(0, 0, max(days, 1))
+		} else {
+			ev.end = ev.start.AddDate(0, 0, days).Add(rest)
 		}
 	}
 	if ev.start.IsZero() && !due.start.IsZero() {
@@ -672,40 +684,73 @@ var uiTemplates = template.Must(template.New("").Parse(`
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); }
-.wrap { max-width: 40rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
-header { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin-bottom: 1.25rem; }
+.wrap { padding: 1.5rem 1rem 4rem; }
+header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem; }
+.head-main { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
+.head-actions { display: flex; align-items: center; gap: 1rem; }
 h1 { font-size: 1.6rem; margin: 0; letter-spacing: -.01em; }
 .user { color: var(--muted); font-size: .9rem; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; }
-form.add { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .75rem; margin-bottom: 2rem; }
-form.add .title { grid-column: 1 / -1; }
+dialog#event { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(34rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); background: var(--card); color: var(--text); }
+dialog#event .dialog-body { padding: 1rem; }
+dialog#event::backdrop { background: rgb(0 0 0 / .35); }
+form.edit { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-bottom: .9rem; }
+form.edit .wide { grid-column: 1 / -1; }
+form.edit:has([name=allday]:checked) .at-time { display: none; }
+form.edit:has([name=allday]:checked) .on-date { grid-column: 1 / -1; }
+form.edit:has([name=freq] option[value=""]:checked) .repeat, form.edit:has([name=freq] option[value=KEEP]:checked) .repeat { display: none; }
+form.edit:not(:has([name=freq] option[value=WEEKLY]:checked)) .weekdays { display: none; }
+form.edit .unit { display: none; }
+form.edit:has(option[value=DAILY]:checked) .unit.DAILY, form.edit:has(option[value=WEEKLY]:checked) .unit.WEEKLY,
+form.edit:has(option[value=MONTHLY]:checked) .unit.MONTHLY, form.edit:has(option[value=YEARLY]:checked) .unit.YEARLY { display: inline; }
+.every { display: flex; align-items: center; gap: .5rem; font-size: .9rem; color: var(--text); font-weight: 400; }
+.every input { width: 5rem; }
+label.check, fieldset label { display: flex; align-items: center; gap: .4rem; font-size: .9rem; font-weight: 400; color: var(--text); }
+fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center; }
+legend { float: left; font-size: .8rem; font-weight: 600; color: var(--muted); margin-right: .25rem; }
+fieldset input[type=date] { width: auto; padding: .3rem .5rem; }
+fieldset input[type=number] { width: 5rem; padding: .3rem .5rem; }
+.weekdays label { border: 1px solid var(--line); border-radius: 999px; padding: .2rem .6rem; cursor: pointer; }
+.weekdays label:has(:checked) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.weekdays input { position: absolute; opacity: 0; pointer-events: none; }
+input[type=checkbox], input[type=radio] { width: auto; }
+.event-form .actions { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.event-form .actions .hint { flex: 1; }
+button.danger { font: inherit; background: none; color: var(--danger); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .9rem; cursor: pointer; }
+button.danger:hover { background: var(--danger-soft); }
+.dialog-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .75rem; }
+.dialog-head h2 { font-size: 1.05rem; margin: 0; }
+.dialog-head .close { font: inherit; line-height: 1; background: none; border: 0; border-radius: 6px; color: var(--muted); padding: .3rem .45rem; cursor: pointer; }
+.dialog-head .close:hover { background: var(--bg); color: var(--text); }
 label { display: grid; gap: .25rem; font-size: .8rem; font-weight: 600; color: var(--muted); }
-input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; width: 100%; min-width: 0; }
+input, select { font: inherit; font-size: .95rem; font-weight: 400; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; width: 100%; min-width: 0; }
 input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 .actions { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .hint { color: var(--muted); font-size: .8rem; }
 button.primary { font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-text); border: 0; border-radius: 8px; padding: .55rem 1.1rem; cursor: pointer; }
 button.primary:hover { filter: brightness(1.08); }
-@media (max-width: 30rem) { form.add { grid-template-columns: 1fr 1fr; } form.add .date { grid-column: 1 / -1; } }
 #error:not(:empty) { margin-bottom: 1rem; padding: .7rem 1rem; border-radius: 10px; background: var(--danger-soft); color: var(--danger); }
 #error p { margin: 0; }
-.day { margin-bottom: 1.5rem; }
+.days { columns: 24rem; column-gap: 1.5rem; }
+@media (max-width: 30rem) { .user { display: none; } }
+.day { margin-bottom: 1.5rem; break-inside: avoid; }
 .day h2 { display: flex; gap: .5rem; align-items: baseline; font-size: .95rem; margin: 0 0 .5rem; }
 .day h2 span { color: var(--muted); font-weight: 400; }
 .day.today h2 { color: var(--accent); }
 .day ul { list-style: none; margin: 0; padding: 0; }
-.event { display: grid; grid-template-columns: 7.5rem 1fr auto; gap: .75rem; align-items: start; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .6rem .5rem .6rem .9rem; margin-bottom: .4rem; }
+.event { display: grid; grid-template-columns: 7.5rem 1fr; gap: .75rem; align-items: start; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .6rem .9rem; margin-bottom: .4rem; cursor: pointer; }
+.event:hover { border-color: var(--accent); }
+.item:hover { filter: brightness(.95); }
 .event.past { opacity: .55; }
 .event .time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .9rem; padding-top: .05rem; }
 .event .summary { font-weight: 500; overflow-wrap: anywhere; }
 .event .detail { color: var(--muted); font-size: .8rem; }
-.event button { font: inherit; line-height: 1; background: none; border: 0; border-radius: 6px; color: var(--muted); padding: .3rem .45rem; cursor: pointer; }
-.event button:hover, .event button:focus-visible { background: var(--danger-soft); color: var(--danger); }
-@media (max-width: 30rem) { .event { grid-template-columns: 1fr auto; } .event .time { grid-column: 1; } .event .body { grid-row: 2; } .event button { grid-row: 1 / 3; grid-column: 2; } }
+@media (max-width: 30rem) { .event { grid-template-columns: 1fr; gap: .2rem; } }
 .empty { color: var(--muted); text-align: center; padding: 2rem 1rem; }
 .footer { display: flex; justify-content: space-between; gap: 1rem; color: var(--muted); font-size: .85rem; }
 a { color: var(--accent); }
 button.secondary { font: inherit; font-size: .85rem; background: var(--accent-soft); color: var(--accent); border: 0; border-radius: 8px; padding: .4rem .8rem; cursor: pointer; }
+.suggestions, #error { max-width: 60rem; }
 .suggestions h2 { font-size: .95rem; margin: 0 0 .5rem; }
 .suggestions:has(form, .msg-error, .msg-status) { margin-bottom: 2rem; }
 .msg-status { color: var(--muted); font-size: .8rem; margin: .4rem 0 0; overflow-wrap: anywhere; }
@@ -717,37 +762,112 @@ form.suggestion .title { grid-column: 1 / -1; }
 form.suggestion .actions { justify-content: flex-end; }
 @media (max-width: 30rem) { form.suggestion .fields { grid-template-columns: 1fr 1fr; } form.suggestion .date { grid-column: 1 / -1; } }
 .msg-error { color: var(--danger); font-size: .85rem; margin: .4rem 0 0; overflow-wrap: anywhere; }
+.wrap.fill { height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding-bottom: 1rem; }
+.wrap.fill #events { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.wrap.fill .grid-scroll { flex: 1; min-height: 24rem; overflow: auto; margin-bottom: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+nav.views { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+nav.views h2 { font-size: 1.1rem; margin: 0; }
+.tabs, .move { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); }
+.tabs a, .move a { padding: .35rem .8rem; text-decoration: none; color: var(--text); font-size: .9rem; }
+.tabs a + a, .move a + a { border-left: 1px solid var(--line); }
+.tabs a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.grid-scroll { overflow-x: auto; margin-bottom: 1.5rem; }
+.item { background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 4px; font-size: .75rem; line-height: 1.25; padding: 1px 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.item span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.item.past { opacity: .55; }
+.week { --head: 4.5rem; display: grid; grid-template-columns: 3rem repeat(var(--days), minmax(5.5rem, 1fr)); grid-template-rows: auto auto minmax(72rem, 1fr); min-height: 100%; }
+.week .head, .week .corner { position: sticky; top: 0; z-index: 2; height: var(--head); background: var(--card); text-align: center; padding: .6rem 0 .8rem; font-size: .85rem; color: var(--muted); border-bottom: 1px solid var(--line); }
+.week .head b { display: block; font-size: 1.2rem; color: var(--text); }
+.week .head.today b { color: var(--accent); }
+.week .label, .week .allday { position: sticky; top: var(--head); z-index: 2; background: var(--card); }
+.week .label { font-size: .7rem; color: var(--muted); padding: .3rem .2rem; border-bottom: 1px solid var(--line); }
+.week .allday { border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 2px; display: grid; gap: 2px; align-content: start; min-width: 0; }
+.week .hours { display: grid; grid-template-rows: repeat(24, 1fr); }
+.week .hours span { font-size: .7rem; color: var(--muted); text-align: right; padding-right: .3rem; transform: translateY(-.45rem); }
+.week .hours span:first-child { visibility: hidden; }
+.week .col { position: relative; border-left: 1px solid var(--line); background-image: linear-gradient(to bottom, var(--line) 0 1px, transparent 1px); background-size: 100% calc(100% / 24); }
+.week .col.today { background-color: color-mix(in srgb, var(--accent-soft) 40%, transparent); }
+.week .col .item { position: absolute; white-space: normal; border: 1px solid var(--card); border-left: 3px solid var(--accent); }
+.week .now { position: absolute; left: 0; right: 0; border-top: 2px solid var(--danger); }
+.month { display: grid; grid-template-columns: repeat(7, minmax(4.5rem, 1fr)); grid-auto-rows: minmax(6.5rem, 1fr); grid-template-rows: auto; min-height: 100%; }
+.month .wd { text-align: center; font-size: .8rem; color: var(--muted); padding: .3rem; }
+.month .cell { min-width: 0; overflow: hidden; border-top: 1px solid var(--line); border-left: 1px solid var(--line); padding: .25rem; display: grid; gap: 2px; align-content: start; }
+.month .cell:nth-child(7n+1) { border-left: 0; }
+.month .cell.outside { background: var(--bg); }
+.month .num { justify-self: start; font-size: .8rem; text-decoration: none; color: var(--text); padding: 0 .35rem; border-radius: 999px; }
+.month .outside .num { color: var(--muted); }
+.month .today .num { background: var(--accent); color: var(--accent-text); }
+.month .more { font-size: .75rem; color: var(--muted); text-decoration: none; }
 </style>
 </head>
 <body>
-<div class="wrap">
-<header><h1>Calendar</h1><span class="user">{{.User}}</span></header>
+<div class="wrap{{if .Grid}} fill{{end}}">
+<header><div class="head-main"><h1>Calendar</h1>{{template "views" .Events}}</div><div class="head-actions"><span class="user">{{.User}}</span><button class="primary" hx-get="{{.Events.NewURL}}" hx-target="#event-body" hx-swap="innerHTML">New event</button></div></header>
 <div id="error" role="alert"></div>
 {{template "suggestions" .Suggestions}}
-<form class="add card" autocomplete="off" hx-post="{{.Events.URL}}" hx-target="#events" hx-swap="outerHTML"
-      hx-on:htmx:after:request="event.detail.ctx.response?.status < 400 && this.reset()">
-<label class="title">Title<input name="summary" required placeholder="What's happening?"></label>
-<label class="date">Date<input name="date" type="date" required value="{{.Today}}"></label>
-<label>Start<input name="start" type="time"></label>
-<label>End<input name="end" type="time"></label>
-<div class="actions"><span class="hint">Leave start empty for an all-day event.</span><button class="primary">Add event</button></div>
-</form>
 {{template "events" .Events}}
 </div>
+<dialog id="event"><div id="event-body" class="dialog-body"></div></dialog>
+<script>
+(() => {
+  // The event dialog opens once its form has loaded. The error box moves into it
+  // while it is open: a modal dialog hides the page behind it.
+  const dialog = document.getElementById("event");
+  const error = document.getElementById("error");
+  const header = document.querySelector("header");
+  document.addEventListener("htmx:after:swap", e => {
+    if (e.target.getAttribute?.("hx-target") !== "#event-body" || e.detail.ctx.response?.status >= 400) return;
+    error.replaceChildren();
+    dialog.querySelector(".error-slot").append(error);
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector("input[name=summary]").focus();
+  });
+  // Only a click that starts on the backdrop closes it: a text selection dragged out of a field mustn't.
+  let downOnBackdrop = false;
+  dialog.addEventListener("mousedown", e => { downOnBackdrop = e.target === dialog; });
+  dialog.addEventListener("click", e => { if (e.target === dialog && downOnBackdrop) dialog.close(); });
+  dialog.addEventListener("close", () => header.after(error));
+
+  // The week scrolls inside the page: start at 07:00, and keep the place when a poll re-renders it.
+  let top = null;
+  const place = () => {
+    const grid = document.querySelector("#events .grid-scroll");
+    const col = grid && grid.querySelector(".week .col");
+    if (!col) return;
+    // The heads and the all-day row stick at the top, so the hours start right under them;
+    // 8px more keeps the 07:00 label, which sits half above its line, clear of them.
+    grid.scrollTop = top ?? col.offsetHeight * 7 / 24 - 8;
+    grid.onscroll = () => { top = grid.scrollTop; };
+  };
+  place();
+  document.addEventListener("htmx:after:swap", place);
+})();
+</script>
 </body>
 </html>
 {{end}}
 
-{{define "events"}}<section id="events" hx-get="{{.PollURL}}" hx-trigger="every 10s" hx-swap="outerHTML"{{if .OOB}} hx-swap-oob="true"{{end}}>
-{{range .Days}}<div class="day{{if .Today}} today{{end}}">
-<h2>{{.Label}}{{if .Date}} <span>{{.Date}}</span>{{end}}</h2>
-<ul>{{range .Rows}}<li class="event{{if .Past}} past{{end}}"><span class="time">{{.Time}}</span><div class="body"><div class="summary">{{.Summary}}</div>{{if .Detail}}<div class="detail">{{.Detail}}</div>{{end}}</div><button hx-delete="{{.DeleteURL}}" hx-target="#events" hx-swap="outerHTML" hx-confirm="Delete “{{.Summary}}”?" aria-label="Delete {{.Summary}}">✕</button></li>{{end}}</ul>
-</div>{{else}}<p class="empty">{{if .Past}}No events yet.{{else}}Nothing coming up.{{end}}</p>{{end}}
-<div class="footer"><span>{{if .Hidden}}{{.Hidden}} past events hidden{{end}}</span><a href="/~/{{if not .Past}}?past=1{{end}}">{{if .Past}}Hide past events{{else}}Show past events{{end}}</a></div>
-</section>{{end}}
+{{define "views"}}<nav class="views"><div class="tabs"><a href="{{.DayURL}}"{{if eq .Mode "day"}} class="on"{{end}}>Day</a><a href="{{.WeekURL}}"{{if eq .Mode "week"}} class="on"{{end}}>Week</a><a href="{{.MonthURL}}"{{if eq .Mode "month"}} class="on"{{end}}>Month</a><a href="{{.ListURL}}"{{if eq .Mode "list"}} class="on"{{end}}>List</a></div>
+{{if ne .Mode "list"}}<div class="move"><a href="{{.TodayURL}}">Today</a><a href="{{.PrevURL}}" aria-label="Previous">‹</a><a href="{{.NextURL}}" aria-label="Next">›</a></div><h2>{{.Title}}</h2>{{end}}</nav>{{end}}
 
-{{define "devices"}}<div id="devices" hx-get="/~/push/devices" hx-trigger="refresh" hx-swap="outerHTML">
-{{if .}}<ul>{{range .}}<li class="device{{if .Failed}} failed{{end}}" data-id="{{.ID}}"><div class="body"><div class="summary">{{.Name}}</div><div class="detail">{{.Status}}</div></div><button class="secondary" hx-post="/~/push/test?id={{.ID}}" hx-target="#devices" hx-swap="outerHTML">Test</button><button class="remove" hx-delete="/~/push/devices?id={{.ID}}" hx-target="#devices" hx-swap="outerHTML" hx-confirm="Stop notifications on {{.Name}}?" aria-label="Remove {{.Name}}">✕</button></li>{{end}}</ul>
-{{if gt (len .) 1}}<button class="secondary" hx-post="/~/push/test" hx-target="#devices" hx-swap="outerHTML">Test all devices</button>{{end}}
-{{else}}<p class="hint">No device gets notifications yet.</p>{{end}}</div>{{end}}
+{{define "events"}}<section id="events" hx-get="{{.PollURL}}" hx-trigger="every 10s" hx-swap="outerHTML"{{if .OOB}} hx-swap-oob="true"{{end}}>
+{{if eq .Mode "day" "week"}}{{template "week" .Grid}}{{else if eq .Mode "month"}}{{template "month" .Grid}}{{else}}
+<div class="days">{{range .Days}}<div class="day{{if .Today}} today{{end}}">
+<h2>{{.Label}}{{if .Date}} <span>{{.Date}}</span>{{end}}</h2>
+<ul>{{range .Rows}}<li class="event{{if .Past}} past{{end}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0"><span class="time">{{.Time}}</span><div class="body"><div class="summary">{{.Summary}}</div>{{if .Detail}}<div class="detail">{{.Detail}}</div>{{end}}</div></li>{{end}}</ul>
+</div>{{end}}</div>{{if not .Days}}<p class="empty">{{if .Past}}No events yet.{{else}}Nothing coming up.{{end}}</p>{{end}}
+<div class="footer"><span>{{if .Hidden}}{{.Hidden}} past events hidden{{end}}</span><a href="/~/?view=list{{if not .Past}}&past=1{{end}}">{{if .Past}}Hide past events{{else}}Show past events{{end}}</a></div>
+{{end}}</section>{{end}}
+
+{{define "week"}}<div class="grid-scroll"><div class="week" style="--days:{{len .Days}}">
+<div class="corner"></div>{{range .Days}}<div class="head{{if .Today}} today{{end}}">{{.Weekday}} <b>{{.Num}}</b></div>{{end}}
+<div class="label">all day</div>{{range .Days}}<div class="allday">{{range .AllDay}}<div class="item{{if .Past}} past{{end}}" title="{{.Title}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0">{{.Summary}}</div>{{end}}</div>{{end}}
+<div class="hours">{{range .Hours}}<span>{{.}}</span>{{end}}</div>
+{{range .Days}}<div class="col{{if .Today}} today{{end}}">{{range .Timed}}<div class="item{{if .Past}} past{{end}}" style="top:{{printf "%.3f" .Top}}%;height:{{printf "%.3f" .Height}}%;left:{{printf "%.3f" .Left}}%;width:{{printf "%.3f" .Width}}%" title="{{.Title}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0">{{if .Time}}<span>{{.Time}}</span> {{end}}{{.Summary}}</div>{{end}}{{if .ShowNow}}<div class="now" style="top:{{printf "%.3f" .NowTop}}%"></div>{{end}}</div>{{end}}
+</div></div>{{end}}
+
+{{define "month"}}<div class="grid-scroll"><div class="month">
+{{range .Weekdays}}<div class="wd">{{.}}</div>{{end}}
+{{range .Days}}<div class="cell{{if .Outside}} outside{{end}}{{if .Today}} today{{end}}"><a class="num" href="{{.Link}}">{{.Num}}</a>{{range .Items}}<div class="item{{if .Past}} past{{end}}" title="{{.Title}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0">{{if .Time}}<span>{{.Time}}</span> {{end}}{{.Summary}}</div>{{end}}{{if .More}}<a class="more" href="{{.Link}}">+{{.More}} more</a>{{end}}</div>{{end}}
+</div></div>{{end}}
 `))

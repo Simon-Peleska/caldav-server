@@ -71,6 +71,13 @@ func BenchmarkHotPaths(b *testing.B) {
 			}
 		}
 	})
+	b.Run("ui-month-page", func(b *testing.B) {
+		for b.Loop() {
+			if code := call("GET", "/~/?view=month&date=2026-12-01", ""); code != http.StatusOK {
+				b.Fatalf("status %d", code)
+			}
+		}
+	})
 	b.Run("ui-poll-unchanged", func(b *testing.B) {
 		var ctag int64
 		if err := db.QueryRow(`SELECT ctag FROM calendars WHERE user = 'alice' AND name = 'calendar'`).Scan(&ctag); err != nil {

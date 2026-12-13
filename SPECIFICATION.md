@@ -12,7 +12,8 @@ It has two parts:
 ## Built
 
 - CalDAV server with a default calendar per user, behind a reverse proxy that authenticates (`X-Remote-User`).
-- Web UI under `/~/` that lists, adds and deletes events.
+- Web UI under `/~/` that lists, adds, edits and deletes events, with day, week, month and list views; it opens on the day on phones and on the week elsewhere.
+- Clicking or tapping an event opens a dialog to edit or delete it. The dialog has title, location, an all-day checkbox, start and end (an end date for multi-day events) and a repeat: daily, weekly (on chosen weekdays), monthly or yearly, every N, ending never, on a date or after N times. Edits change the whole series and keep everything the dialog doesn't show (alarms, notes, attendees, custom repeat rules).
 - Event alarms of the messages user are posted to the Signal notify group (see below); there is no other alarm channel.
 - **Work hours:** the user works Mon–Fri about 09:00–17:00; days off are Austrian public holidays, 24 December, and bridge days (the Monday before a Tuesday holiday, the Friday after a Thursday one). The Kernzeit, 10:00–14:00, the user has to be at work.
   - Every appointment that overlaps work hours is mailed to the work address as a calendar invitation with an `.ics` file, so colleagues see the user is away. Changes send an update, deletions a cancellation. The address is a secret (kept in Proton Pass, copied to the server once).
