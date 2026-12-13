@@ -341,6 +341,39 @@ func TestMessageItemsAreChecked(t *testing.T) {
 	}
 }
 
+func TestEventsAlreadyInTheCalendarAreNotSuggested(t *testing.T) {
+	s, ts, model := newMsgTestServer(t)
+	tomorrow := time.Now().AddDate(0, 0, 1)
+	at := time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 15, 0, 0, 0, time.Local)
+	putTimed(t, ts, "mosaic", "MOSAIC Großgruppentreffen", at, at.Add(150*time.Minute))
+	day := at.Format("2006-01-02")
+
+	store(t, s, "anna", "1", "Anna", "Erinnerung: Großgruppentreffen morgen 15 Uhr, und Kino um 20 Uhr?", false)
+	model.answer(items(
+		item("event", "Mosaic großgruppentreffen", day+"T15:00", "", 1, ""),
+		item("event", "Großgruppentreffen", day+"T16:00", "", 1, ""),
+		item("event", "Kino", day+"T20:00", "", 1, ""),
+	))
+	s.processChats(context.Background(), time.Now().Add(3*time.Minute))
+	var titles []string
+	for _, sg := range suggestionsIn(t, s, `state = 'open' ORDER BY starts`) {
+		titles = append(titles, sg.Title)
+	}
+	if strings.Join(titles, ", ") != "Großgruppentreffen, Kino" {
+		t.Fatalf("open suggestions %q, want only the moved one and Kino", titles)
+	}
+
+	// The model "moves" an approved entry to where it already is.
+	kino := suggestionsIn(t, s, `title = 'Kino'`)[0]
+	expectStatus(t, "approve", form(t, ts, "/~/suggestions/approve", url.Values{"uid": {kino.UID}, "summary": {"Kino"}, "date": {day}, "start": {"20:00"}}), http.StatusOK)
+	store(t, s, "anna", "2", "Anna", "nicht vergessen, Kino um 20 Uhr!", false)
+	model.answer(items(item("event", "Kino", day+"T20:00", "", 2, kino.UID)))
+	s.processChats(context.Background(), time.Now().Add(6*time.Minute))
+	if open := suggestionsIn(t, s, `state = 'open' AND title = 'Kino'`); len(open) != 0 {
+		t.Fatalf("an approved entry was suggested again unchanged: %+v", open)
+	}
+}
+
 func TestBrokenModelAnswersAreRetriedThenSkipped(t *testing.T) {
 	s, ts, model := newMsgTestServer(t)
 	ctx := context.Background()

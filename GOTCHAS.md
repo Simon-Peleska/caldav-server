@@ -43,5 +43,7 @@
 - **One mail the SMTP server refuses for good blocks the rest.** Work mail goes out soonest first and stops at the first failure, retrying every 5 minutes, so a permanently rejected invitation holds back the later ones until its event is over. The status line shows the error.
 - **Tasks in the Kernzeit aren't flagged in the Signal announcement,** which only checks events; the page and the 👍 answer flag them.
 - **The work invitations come from `MAIL_USER`,** which must be an address Bridge can send as; Proton refuses other senders (`E-WORK-SMTP-SEND`).
+- **Mail you write to your work address is never read for suggestions.** Proton's Sent copy of our invitations loses the calendar `method`, so the mail reader can't tell them from a normal mail and skips all of them.
+- **"Already in the calendar" needs the same start and an overlapping title.** If the calendar has "Zahnarzt" and a mail says "Termin bei Dr. Weber" at the same time, the suggestion still comes; a different start is always suggested, since it may be a move. Repeating events only match their first occurrence.
 - **`WORK_EMAIL` lives outside the Nix config:** the server's `/etc/caldav/work.env` (root-only), copied from Proton Pass by the server repo's setup script. A typo there is caught at startup (caldav doesn't start), not when mailing.
 - Dev shell: `go build` with VCS stamping fails outside the repo (e.g. scratch dirs) — use `-buildvcs=false` there.

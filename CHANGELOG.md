@@ -8,6 +8,7 @@
 - Email as a source: Inbox and Sent of an IMAP server (`MAIL_IMAP`, e.g. Proton Mail Bridge), checked every minute without marking anything read; one chat per thread, quotes left out; from newsletters and shop mail only bought or booked items are suggested. Status and errors (`E-MAIL-…`) are shown like Signal's.
 - `POST /~/api/mail/catch-up?days=N` reads the email of the last N days once, for a start with mail from before email was set up (N from 1 to 92).
 - Work email (`WORK_EMAIL`, `MAIL_SMTP`): appointments overlapping work hours (Mon–Fri 09–17, Austrian holidays, 24 Dec and bridge days off) are mailed to the work address as calendar invitations with an `.ics` file; moves send updates, deletions cancellations. Suggestions in the Kernzeit (10–14) are flagged on the page and in Signal. Errors: `E-WORK-…`.
+- No suggestions for events already in the calendar (same start, overlapping title), and none from mail the user sends to the work address (Proton's Sent copies of the work invitations had come back as suggestions).
 
 - Web Push notifications for event alarms, per device, including iPhone/iPad home-screen apps. Each device shows when it last got a notification, whether it was shown, or the error (`E-PUSH-…`); test buttons send to one or all devices.
 - `POST /~/api/notify` sends a notification (title, body, url) to all devices of the authenticated user and reports the per-device result.

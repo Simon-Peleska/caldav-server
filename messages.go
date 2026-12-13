@@ -417,12 +417,40 @@ func (s *server) processChat(ctx context.Context, now time.Time, c chatState) {
 	}
 	log.Printf("msg: %s: model answered in %s with %d items", label, time.Since(began).Round(time.Millisecond), len(items))
 
+	var calendar []eventInfo
+	calendarRead := false
 	var save []suggestion
 	for _, it := range items {
 		sg, code, why := s.checkItem(it, now, c, msgs, existing)
 		if code != "" {
 			log.Printf("%s msg: %s: dropped %q: %s", code, label, it.Title, why)
 			continue
+		}
+		// Confirmations and reminders mention appointments the user already
+		// has. Only an update of an open suggestion is left alone.
+		updatesOpen := slices.ContainsFunc(existing, func(e suggestion) bool { return e.UID == sg.Replaces && e.State == "open" })
+		if sg.Kind == "event" && !updatesOpen {
+			if !calendarRead {
+				calendarRead = true
+				objs, err := s.children(ctx, resource{kind: kCal, user: user, segs: []string{user, uiCal}}, true)
+				if err != nil {
+					log.Printf("E-MSG-CHAT-CALENDAR msg: %s: reading the calendar, suggesting without checking it: %v", label, err)
+				}
+				for _, o := range objs {
+					if ev := parseEvent(o.obj.data); !ev.free && !ev.flexible && len(ev.summary) >= 3 {
+						ev.summary = strings.ToLower(ev.summary)
+						calendar = append(calendar, ev)
+					}
+				}
+			}
+			start, allDay, _ := parseLocal(sg.Start)
+			title := strings.ToLower(sg.Title)
+			if len(title) >= 3 && slices.ContainsFunc(calendar, func(ev eventInfo) bool {
+				return ev.allDay == allDay && ev.start.Equal(start) && (strings.Contains(ev.summary, title) || strings.Contains(title, ev.summary))
+			}) {
+				log.Printf("E-MSG-ITEM-EXISTS msg: %s: dropped %q at %s: already in the calendar", label, sg.Title, sg.Start)
+				continue
+			}
 		}
 		// One message can hold several items: number all but the first.
 		base := sg.UID

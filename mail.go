@@ -369,15 +369,19 @@ func mailMessage(raw []byte, fromMe bool, workEmail string) (m chatMessage, skip
 		}
 	}
 	// The invitations sent to the work address (work.go) come back through the
-	// Sent folder, and the work calendar may answer them: neither is news. A
-	// real invitation from work (method REQUEST) is still read.
-	if calendarMethod != "" && workEmail != "" {
+	// Sent folder, and the work calendar may answer them: neither is news.
+	// Proton's Sent copy loses the calendar method, so anything the user sends
+	// there is skipped. A real invitation from work (method REQUEST) is still read.
+	if workEmail != "" {
 		isWork := func(field string) bool {
 			list, _ := h.AddressList(field)
 			return slices.ContainsFunc(list, func(a *mail.Address) bool { return strings.EqualFold(a.Address, workEmail) })
 		}
-		if fromMe && isWork("To") || calendarMethod == "REPLY" && isWork("From") {
-			return m, "a calendar mail between you and your work address", nil
+		if fromMe && isWork("To") {
+			return m, "your own mail to your work address", nil
+		}
+		if calendarMethod == "REPLY" && isWork("From") {
+			return m, "a calendar answer from your work address", nil
 		}
 	}
 	m.Text = truncate(stripQuotes(cmp.Or(plain, htmlText)), msgMaxText)

@@ -474,6 +474,15 @@ func TestMailReaderSkipsWorkInvitations(t *testing.T) {
 	if _, skip, err := mailMessage([]byte(sent.raw), true, s.msg.workEmail); err != nil || skip == "" {
 		t.Fatalf("the sent invitation was read: skip %q, err %v", skip, err)
 	}
+	// Proton keeps a different Sent copy: flat, the calendar part an
+	// attachment without a method.
+	protonCopy := "Message-ID: <4@proton.me>\r\nFrom: me@proton.me\r\nTo: <me@work.example>\r\nSubject: Away: Zahnarzt\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nZahnarzt\r\nMon 14 Dec 15:00-16:00\r\n" +
+		"--b\r\nContent-Type: text/calendar; filename=attachment.ics; name=attachment.ics\r\nContent-Disposition: attachment; filename=attachment.ics\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n" +
+		"--b\r\nContent-Type: application/ics; name=invite.ics\r\nContent-Disposition: attachment; filename=invite.ics\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n--b--\r\n"
+	if _, skip, err := mailMessage([]byte(protonCopy), true, s.msg.workEmail); err != nil || skip == "" {
+		t.Fatalf("Proton's copy of a sent invitation was read: skip %q, err %v", skip, err)
+	}
 	reply := "Message-ID: <2@work.example>\r\nFrom: me@work.example\r\nTo: me@proton.me\r\nSubject: Accepted: Zahnarzt\r\nContent-Type: text/calendar; method=REPLY\r\n\r\nBEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nEND:VCALENDAR\r\n"
 	if _, skip, err := mailMessage([]byte(reply), false, s.msg.workEmail); err != nil || skip == "" {
 		t.Fatalf("the work calendar's reply was read: skip %q, err %v", skip, err)
