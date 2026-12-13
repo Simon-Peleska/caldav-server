@@ -18,10 +18,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -71,12 +71,6 @@ type server struct {
 	mu    sync.Mutex // serialises writes so If-Match checks are not racy
 	homes sync.Map   // users whose default calendar is known to exist
 
-	vapid       *ecdsa.PrivateKey // signs Web Push requests
-	vapidPublic string            // base64url, what browsers subscribe with
-	pushSubject string            // PUSH_SUBJECT; overrides the per-device origin
-	push        *http.Client
-	pushHosts   []string // push services a device may subscribe with; see pushServices
-
 	msg *msgConfig // suggestions from chat messages; nil when off
 }
 
@@ -90,14 +84,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("E-DB-OPEN opening database: %v", err)
 	}
-	s, err := newServer(db)
-	if err != nil {
-		log.Fatalf("E-PUSH-KEY loading the push key: %v", err)
-	}
+	s := &server{db: db}
 	if s.msg, err = loadMsgConfig(); err != nil {
 		log.Fatalf("E-MSG-CONFIG reading the messages settings: %v", err)
 	}
-	go s.pushLoop()
+	go s.alarmLoop()
 	if s.msg != nil {
 		log.Printf("msg: suggestions on for %s, model %s at %s", s.msg.user, s.msg.model, s.msg.url)
 		go s.msgLoop()
@@ -145,7 +136,7 @@ func openDB(path string) (*sql.DB, error) {
 	// them around instead of letting database/sql close and reopen them.
 	db.SetMaxOpenConns(8)
 	db.SetMaxIdleConns(8)
-	if _, err := db.Exec(schema + pushSchema + msgSchema + mailSchema + workSchema); err != nil {
+	if _, err := db.Exec(schema + alarmSchema + msgSchema + mailSchema + workSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -849,4 +840,11 @@ func (s *server) mkcal(w http.ResponseWriter, r *http.Request, res resource) {
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
+}
+
+func apiError(w http.ResponseWriter, status int, code string, err error) {
+	log.Printf("%s api error: %v", code, err)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "message": err.Error()})
 }

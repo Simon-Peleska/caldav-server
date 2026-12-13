@@ -20,10 +20,7 @@ func newTestServer(t *testing.T, dir string) *httptest.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := newServer(db)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := &server{db: db}
 	ts := httptest.NewServer(s)
 	t.Cleanup(func() {
 		ts.Close()

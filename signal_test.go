@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,6 +187,8 @@ type fakeDaemon struct {
 	sent   chan signalSend
 	ts     atomic.Int64
 	groups []map[string]any // what listGroups answers; change it only between sends
+	// posts sends but answers them with a result we don't understand
+	garbledResult atomic.Bool
 }
 
 type signalSend struct {
@@ -243,6 +244,9 @@ func fakeSignalDaemon(t *testing.T, s *server) *fakeDaemon {
 						ts := f.ts.Add(1000)
 						f.sent <- signalSend{ts, req.Params.GroupID, req.Params.Message, req.Params.NotifySelf}
 						result = map[string]any{"timestamp": ts, "results": []any{}}
+						if f.garbledResult.Load() {
+							result = map[string]any{}
+						}
 					}
 					b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 					fmt.Fprintln(conn, string(b))
@@ -395,20 +399,6 @@ func TestSignalNotifyGroupApprovals(t *testing.T) {
 	if n != 0 {
 		t.Errorf("%d messages from the Kalender group were stored for suggestions", n)
 	}
-}
-
-func TestSignalNotifyGroupAlarms(t *testing.T) {
-	s, ts, _ := newMsgTestServer(t)
-	f := fakeSignalDaemon(t, s)
-	for user, summary := range map[string]string{"alice": "Dentist", "bob": "Bob's"} {
-		data := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:" + summary + "\r\nDTSTART:20990304T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
-		expectStatus(t, "put", do(t, ts, user, "PUT", "/"+user+"/calendar/x.ics", data), http.StatusCreated)
-	}
-	s.notifyDue(context.Background(), time.Date(2099, 3, 4, 10, 0, 30, 0, time.Local))
-	if got := f.next(t).text; got != "⏰ Dentist\nToday · 10:00" {
-		t.Errorf("alarm on Signal is %q", got)
-	}
-	f.expectNothing(t)
 }
 
 func TestSignalNotifyGroupNeedsSocket(t *testing.T) {

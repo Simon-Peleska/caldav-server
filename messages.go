@@ -466,14 +466,6 @@ func (s *server) processChat(ctx context.Context, now time.Time, c chatState) {
 		return
 	}
 	for _, sg := range saved {
-		title := "Suggested: " + sg.Title
-		if sg.updated {
-			title = "Suggestion changed: " + sg.Title
-		}
-		msg := pushMessage{Title: truncate(title, 200), Body: sg.when() + " · " + sourceName(sg.Source) + ", " + truncate(sg.ChatName, 80), URL: "/~/#suggestions"}
-		if _, err := s.sendToUser(ctx, user, "", msg); err != nil {
-			log.Printf("E-MSG-PUSH announcing a suggestion: %v", err)
-		}
 		s.announceOnSignal(ctx, sg)
 	}
 }

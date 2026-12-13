@@ -1,6 +1,6 @@
 # Architecture
 
-One HTTP handler, one Turso database file. `main.go` is the CalDAV server, `ui.go` the web UI, `push.go` Web Push, `messages.go` suggestions from chat messages.
+One HTTP handler, one Turso database file. `main.go` is the CalDAV server, `ui.go` the web UI, `alarms.go` event alarms, `messages.go` suggestions from chat messages.
 
 ## Web UI
 
@@ -14,21 +14,10 @@ Server-rendered `html/template` pages under `/~/` (`~` can't start a user name, 
 - "Past" is decided at render time, and polls only re-render when the ctag changes, so an event that ends while the tab is open stays in the upcoming list until the next change or reload. Good enough for a simple UI.
 - Cost (`bench_test.go`, 2000 events): unchanged poll 0.014 ms; full page 23 ms, mostly reading event rows from Turso, then templating (the day-grouped markup put it up from 17 ms) and ICS parsing. The UI write handlers release `server.mu` before re-rendering, so CalDAV writes don't wait on that.
 
-## Web Push (`push.go`)
+## Event alarms (`alarms.go`)
 
-Notifications go out over standard Web Push with no extra dependency: VAPID (RFC 8292, an ES256 JWT signed with `crypto/ecdsa`) and aes128gcm payload encryption (RFC 8291, `crypto/ecdh` + `crypto/hkdf` + AES-GCM). The VAPID key is created on first start and kept in the `settings` table, so it lives and dies with the database.
-
-- Devices: `push_devices`, one row per subscription endpoint (id = hash of the endpoint), owned by a user. The page's `connect()` re-registers on every visit, so a renewed or replaced subscription (iOS does this) updates the row; `replaces` lets the page drop its old endpoint. The answer says whether the subscription is already `gone`, and the page then subscribes afresh. The page remembers its device id (per user), so a device removed from the list stays off instead of re-registering on the next visit; a subscription for a different server key is not taken as a removal. Error codes that only happen in the browser (permission, subscribing) are posted to `/~/push/log`, so they appear in the server log too.
-- Endpoints: the server POSTs to whatever URL a device registered, so only https URLs on known push services (`pushServices`) are accepted, redirects are not followed, and only 401/403 response bodies (Apple's reason) are shown.
-- Sending: `sendToUser` sends to all devices in parallel with a 10 s timeout each, so a dead device can't push the answer past the HTTP write timeout. Notifications carry no `tag`, so a second alarm for the same event isn't silently merged into the first.
-- Alarms: `pushLoop` runs `notifyDue` every 30 s. It reads every event in all calendars of users with devices (not only the one the UI shows), computes alarm times from VALARM `TRIGGER`s (relative, `RELATED=END`, absolute) or the start (09:00 for all-day events), and sends those that fell due in the last 10 min. `push_sent` remembers what was sent so a restart doesn't repeat, and is cleaned after 48 h. Recurrences are not expanded.
-- No silent failures, because push is fire-and-forget on the server side and silently dropped on iOS:
-  - Every send stores `sent`, or the error code and message, on the device; the UI lists each device with that status.
-  - 404/410 marks the device `gone` (skipped until it re-subscribes); 401/403 points at `PUSH_SUBJECT`, since Apple rejects bad JWT subjects.
-  - The service worker always shows a notification (Safari revokes subscriptions that don't) and posts back to `/~/push/ack`, so "shown" proves the whole path worked, not just the push service's 201.
-  - Test buttons send to one or all devices and show failures in place.
-  - The page explains why it can't subscribe (iOS not installed to home screen, unsupported browser, permission denied) instead of hiding the button.
-- API: `POST /~/api/notify` sends a message to all of the caller's devices and answers with per-device results. Same auth and same send path as alarms.
+- `alarmLoop` runs `notifyDue` every 30 s. It reads every event in all calendars of `MSG_USER` (not only the one the UI shows), computes alarm times from VALARM `TRIGGER`s (relative, `RELATED=END`, absolute) or the start (09:00 for all-day events), and posts those that fell due in the last 10 min to the Signal notify group. Without a notify group it does nothing. `alarms_sent` remembers what was sent so a restart doesn't repeat, and is cleaned after 48 h. An alarm is marked before it is sent; if the send certainly didn't happen (signal-cli unreachable, group missing, request refused) the mark is dropped and the next tick tries again, until the 10 min are over. If signal-cli may have posted it (no answer to the `send` call, or an answer we don't understand; `errMaybeSent`) the mark stays: a lost alarm beats one repeated every 30 s. Recurrences are not expanded.
+- There was Web Push before the Signal group: VAPID, a device list, a service worker. It went because iOS kept dropping subscriptions and Signal reaches the phone anyway. `alarmSchema` drops its tables. The manifest and icon stay so the page still works as a home-screen app.
 - Cost (`bench_test.go`, 2000 events): one alarm scan is ~9 ms every 30 s, mostly reading and parsing the events, the same as a page render.
 
 ## Messages (`messages.go`)
@@ -47,7 +36,7 @@ What it must do is in `SPECIFICATION.md`. Built: storing messages, the model, su
                          Inference API (json_schema) ──▶ checkItem in Go
                                               │
                                               ▼
-                     msg_suggestions ──push──▶ web UI: edit / Approve / Reject
+                     msg_suggestions ──poll──▶ web UI: edit / Approve / Reject
                                               │ approve
                                               ▼
                                    VEVENT in `calendar`
@@ -98,7 +87,7 @@ A hidden calendar for open suggestions was considered and rejected: CalDAV clien
 
 ### Extraction
 
-- **One chat at a time** in `msgLoop`, next to `pushLoop`; `processChats(ctx, now)` takes the time so tests drive it. The prompt numbers the messages 1..n (all new ones, at most 60, plus older ones up to 20 in all), marks new ones `NEW`, and lists the chat's open and approved suggestions with their uids, so changes update rather than duplicate.
+- **One chat at a time** in `msgLoop`, next to `alarmLoop`; `processChats(ctx, now)` takes the time so tests drive it. The prompt numbers the messages 1..n (all new ones, at most 60, plus older ones up to 20 in all), marks new ones `NEW`, and lists the chat's open and approved suggestions with their uids, so changes update rather than duplicate.
 - **Model:** OpenAI-compatible chat completions, `INFERENCE_URL` (default `https://inference.hetzner.com/v1`), `INFERENCE_MODEL` (default `zai-org/GLM-5.3-Flash`), token from `INFERENCE_TOKEN_FILE`, `reasoning_effort: low`, temperature 0.2. `response_format: json_schema` (strict) is requested, but the answer is checked in Go anyway, since Hetzner doesn't say which models enforce it; code fences are stripped. The answer is logged, the prompt (message text) is not.
 - **Checks (`checkItem`):** `source_message` is one of the new messages; confidence ≥ `MSG_MIN_CONFIDENCE` (default 0.7); a title; times parse and aren't past; kind is event or task. A bad end only loses the end. An unknown `replaces` is cleared. Each drop is logged with an `E-MSG-ITEM-…` code. After that, an event (unless it updates an open suggestion) is dropped if `calendar` already has a busy, non-placed one at the same start whose title contains the suggested one's, or the other way round, ignoring case, both at least 3 bytes (`E-MSG-ITEM-EXISTS`): confirmations and reminders mention appointments the user already has. The calendar is read once per round, only when there is an event to check; if that fails (`E-MSG-CHAT-CALENDAR`, log only) the suggestions go through unchecked rather than losing the model's answer.
 - **Saving:** all suggestions of a round and the chat's new `processed` go in one transaction. A `replaces` pointing at an open suggestion updates it in place; one pointing at an approved suggestion becomes a new open one.
@@ -129,7 +118,7 @@ So when Claude is down, the day still runs, just less cleverly.
  /~/now page (Done/Skip/+5) ───────────────────────┤
                                                    ▼
                                     ┌──────────── engine (Go) ────────────┐
- Claude Code / Claude app ──MCP──▶  │ plan_items · routines · places      │──▶ Web Push (push.go)
+ Claude Code / Claude app ──MCP──▶  │ plan_items · routines · places      │──▶ Signal notify group
    (brain dump, shared email)       │ schedule() · tick every 30 s        │──▶ "plan" CalDAV calendar
                                     └───────┬─────────────────────────────┘
                                             │ decision points (left work, …)
@@ -177,11 +166,11 @@ It's a greedy fill, not an optimizer: a day has around 20 items, and a predictab
 ### The one current item
 
 - **Choosing it:** the active item is the earliest pending item whose start ≤ now. When there is none, it's "free until HH:MM" (shown as such, so the screen is never empty).
-- **Activating the next item:** only after the active one is confirmed (done, skipped or +5 min) or a signal ends it. Each activation sends one push: "Now: shower (15 min)".
-- **Overrun (`tick`, every 30 s, next to `pushLoop`):**
+- **Activating the next item:** only after the active one is confirmed (done, skipped or +5 min) or a signal ends it. Each activation sends one message: "Now: shower (15 min)".
+- **Overrun (`tick`, every 30 s, next to `alarmLoop`):**
   1. At the planned end: "Done with shower?" with Done / +5 actions.
   2. After another 5 min: a second nudge, and `schedule` re-runs, which shifts everything flexible.
-  3. If a leave-by time is now at risk: the push says what gets dropped ("Skip breakfast, leave in 10 min").
+  3. If a leave-by time is now at risk: the message says what gets dropped ("Skip breakfast, leave in 10 min").
 - **`/~/now`** is one card: title, time left, and three big buttons. It is the home-screen app's start page. The day's list and the calendar are links below it.
 
 ### Inputs
@@ -212,12 +201,12 @@ It's a greedy fill, not an optimizer: a day has around 20 items, and a predictab
   - The engine queues a job.
   - A worker runs `claude -p` with the MCP tools, a short prompt (the day, the weather, preferences, what happened today) and a 60 s timeout.
   - Only one job runs at a time, and jobs for the same user and point are deduplicated.
-  - If the job fails or times out, the deterministic plan stands. The user gets a push with the error code (`E-COACH-CLAUDE-*`), so a missing decision is never silent.
+  - If the job fails or times out, the deterministic plan stands. The user gets a message with the error code (`E-COACH-CLAUDE-*`), so a missing decision is never silent.
 - **Preferences:** a free-text note per user ("I like the park when it's dry and over 10 °C"), read by Claude, not by Go. Claude can update it when the user says so.
 
 ### Outputs
 
-- **Push:** through the existing `sendToUser`, one per activation, nudge or decision. iOS notification actions can't run code without opening the app, so a notification tap opens `/~/now`.
+- **Messages:** through the Signal notify group (`notifyOnSignal`), one per activation, nudge or decision, each with a link to `/~/now`.
 - **Calendar mirror:** a read-only `plan` calendar per user. `schedule` rewrites its objects (one VEVENT per item, with uid = item id) in the same transaction, then bumps its ctag, so iOS Calendar shows the live plan next to the real appointments. CalDAV writes to it are refused.
 
 ### External data
@@ -227,7 +216,7 @@ It's a greedy fill, not an optimizer: a day has around 20 items, and a predictab
 
 ### Build order
 
-1. `plan_items`, routines, `schedule`, `tick`, `/~/now`, the done/skip/more API, push on activation. Usable on its own, with routines set by hand.
+1. `plan_items`, routines, `schedule`, `tick`, `/~/now`, the done/skip/more API, a message on activation. Usable on its own, with routines set by hand.
 2. The `/~/mcp` endpoint, so brain dumps and emails work from Claude Code and the Claude app.
 3. Shortcuts signals: wake, leave and arrive, plus the Action Button.
 4. Decision points with headless Claude, weather and travel.

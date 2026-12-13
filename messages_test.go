@@ -70,10 +70,7 @@ func newMsgTestServer(t *testing.T) (*server, *httptest.Server, *fakeModel) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := newServer(db)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := &server{db: db}
 	model := &fakeModel{}
 	model.ts = httptest.NewServer(model)
 	s.msg = &msgConfig{user: "alice", url: model.ts.URL + "/v1", model: "test-model", token: "test-token",

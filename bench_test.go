@@ -20,10 +20,7 @@ func BenchmarkHotPaths(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer db.Close()
-	s, err := newServer(db)
-	if err != nil {
-		b.Fatal(err)
-	}
+	s := &server{db: db}
 	call := func(method, path, body string, headers ...string) int {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("X-Remote-User", "alice")
@@ -85,10 +82,9 @@ func BenchmarkHotPaths(b *testing.B) {
 			}
 		}
 	})
-	b.Run("push-alarm-scan", func(b *testing.B) {
-		if _, err := db.Exec(`INSERT INTO push_devices (id, user, endpoint, p256dh, auth, subject, name, created) VALUES ('d', 'alice', 'https://push.invalid/d', x'00', x'00', 'https://x', 'bench', 0)`); err != nil {
-			b.Fatal(err)
-		}
+	b.Run("alarm-scan", func(b *testing.B) {
+		s.msg = &msgConfig{user: "alice", notifyGroup: "bench", signal: &sourceStatus{name: "Signal"}}
+		defer func() { s.msg = nil }()
 		for b.Loop() {
 			s.notifyDue(context.Background(), time.Now())
 		}

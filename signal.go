@@ -239,6 +239,10 @@ func (s *server) signalCall(ctx context.Context, method string, params any) (jso
 	}
 }
 
+// errMaybeSent marks a failed send that signal-cli may have posted anyway:
+// the request went out, but the answer went missing or made no sense.
+var errMaybeSent = errors.New("signal-cli may have posted it")
+
 // sendToGroup writes text into the notify group and returns the message's
 // timestamp, which reactions and replies to it refer to.
 func (s *server) sendToGroup(ctx context.Context, text string) (int64, string, error) {
@@ -265,6 +269,9 @@ func (s *server) sendToGroup(ctx context.Context, text string) (int64, string, e
 	}
 	// notifySelf: the group is the user's own, so the phone would stay silent otherwise.
 	raw, code, err = s.signalCall(ctx, "send", map[string]any{"groupId": groups[i].ID, "message": text, "notifySelf": true})
+	if code == "E-SIGNAL-SEND-ANSWER" {
+		return 0, code, fmt.Errorf("%w: %w", errMaybeSent, err)
+	}
 	if err != nil {
 		return 0, code, err
 	}
@@ -272,7 +279,7 @@ func (s *server) sendToGroup(ctx context.Context, text string) (int64, string, e
 		Timestamp int64 `json:"timestamp"`
 	}
 	if json.Unmarshal(raw, &sent) != nil || sent.Timestamp == 0 {
-		return 0, "E-SIGNAL-SEND-RESULT", fmt.Errorf("unexpected send result from signal-cli: %s", truncate(string(raw), 300))
+		return 0, "E-SIGNAL-SEND-RESULT", fmt.Errorf("%w: unexpected send result from signal-cli: %s", errMaybeSent, truncate(string(raw), 300))
 	}
 	return sent.Timestamp, "", nil
 }

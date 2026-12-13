@@ -13,10 +13,7 @@ It has two parts:
 
 - CalDAV server with a default calendar per user, behind a reverse proxy that authenticates (`X-Remote-User`).
 - Web UI under `/~/` that lists, adds and deletes events.
-- Web Push to every device of a user, including iPhone home-screen apps:
-  - Event alarms go out as notifications.
-  - Per-device status and test buttons; failures are never silent.
-- `POST /~/api/notify` for external callers.
+- Event alarms of the messages user are posted to the Signal notify group (see below); there is no other alarm channel.
 - **Work hours:** the user works Mon–Fri about 09:00–17:00; days off are Austrian public holidays, 24 December, and bridge days (the Monday before a Tuesday holiday, the Friday after a Thursday one). The Kernzeit, 10:00–14:00, the user has to be at work.
   - Every appointment that overlaps work hours is mailed to the work address as a calendar invitation with an `.ics` file, so colleagues see the user is away. Changes send an update, deletions a cancellation. The address is a secret (kept in Proton Pass, copied to the server once).
   - Suggestions inside the Kernzeit are flagged, on the page and in Signal, before the user approves them.
@@ -33,8 +30,7 @@ Appointments and tasks hidden in Signal and WhatsApp chats and in email become c
   - Signal can share its link with other tools on the same machine (the server's daily-check sends its reports through it).
 - **Suggestions:** a chat is looked at once it has been quiet for about 2 minutes. An AI model reads its recent messages and suggests appointments and tasks, each with the message it came from.
   - Suggestions are **not in any calendar** until approved.
-  - Each new suggestion sends one push ("Suggested from Signal (Anna): Dentist Thu 15:00"); tapping it opens the web UI.
-  - Optionally each suggestion is also posted in a Signal group of the user's (e.g. "Kalender"), with the source message. Reacting 👍 (or replying "ja") approves it with the proposed time, 👎 (or "nein") rejects it; the server answers what it did ("✅ Added: Zahnarzt, Thu 10 Dec 15:00") or why it couldn't, with an error code. Only the user's own answers count. Event alarms are posted there too.
+  - Optionally each suggestion is posted in a Signal group of the user's (e.g. "Kalender"), with the source message. Reacting 👍 (or replying "ja") approves it with the proposed time, 👎 (or "nein") rejects it; the server answers what it did ("✅ Added: Zahnarzt, Thu 10 Dec 15:00") or why it couldn't, with an error code. Only the user's own answers count. Event alarms are posted there too.
   - The web UI lists open suggestions with the source message. Title and time can be changed before approving. Approve or Reject.
   - Suggestions are never repeated: rejecting one, or deleting the approved entry later, is final for that message.
   - A later message that changes something ("let's do 4 instead") updates the open suggestion, or, if it was already approved, becomes a new suggestion to move the entry.
@@ -103,6 +99,6 @@ Appointments and tasks hidden in Signal and WhatsApp chats and in email become c
 - **No Claude in the hot path:** the "now" item, notifications and re-timing work even when Claude is slow, down, or out of quota.
   - Claude improves the plan; it is not needed to follow it.
   - When a Claude decision fails, a simple default applies, and the user is told (with an error code).
-- **No silent failures,** as with Web Push today:
+- **No silent failures:**
   - Every input, decision and notification is logged.
   - Failures carry a stable code shown in the UI.
