@@ -694,7 +694,7 @@ h1 { font-size: 1.6rem; margin: 0; letter-spacing: -.01em; }
 dialog#event { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(34rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); background: var(--card); color: var(--text); }
 dialog#event .dialog-body { padding: 1rem; }
 dialog#event::backdrop { background: rgb(0 0 0 / .35); }
-form.edit { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-bottom: .9rem; }
+form.edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .75rem; margin-bottom: .9rem; }
 form.edit .wide { grid-column: 1 / -1; }
 form.edit:has([name=allday]:checked) .at-time { display: none; }
 form.edit:has([name=allday]:checked) .on-date { grid-column: 1 / -1; }
@@ -722,7 +722,7 @@ button.danger:hover { background: var(--danger-soft); }
 .dialog-head h2 { font-size: 1.05rem; margin: 0; }
 .dialog-head .close { font: inherit; line-height: 1; background: none; border: 0; border-radius: 6px; color: var(--muted); padding: .3rem .45rem; cursor: pointer; }
 .dialog-head .close:hover { background: var(--bg); color: var(--text); }
-label { display: grid; gap: .25rem; font-size: .8rem; font-weight: 600; color: var(--muted); }
+label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; font-size: .8rem; font-weight: 600; color: var(--muted); }
 input, select { font: inherit; font-size: .95rem; font-weight: 400; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; width: 100%; min-width: 0; }
 input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 .actions { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
@@ -732,7 +732,6 @@ button.primary:hover { filter: brightness(1.08); }
 #error:not(:empty) { margin-bottom: 1rem; padding: .7rem 1rem; border-radius: 10px; background: var(--danger-soft); color: var(--danger); }
 #error p { margin: 0; }
 .days { columns: 24rem; column-gap: 1.5rem; }
-@media (max-width: 30rem) { .user { display: none; } }
 .day { margin-bottom: 1.5rem; break-inside: avoid; }
 .day h2 { display: flex; gap: .5rem; align-items: baseline; font-size: .95rem; margin: 0 0 .5rem; }
 .day h2 span { color: var(--muted); font-weight: 400; }
@@ -757,10 +756,10 @@ button.secondary { font: inherit; font-size: .85rem; background: var(--accent-so
 form.suggestion { display: grid; gap: .6rem; margin-bottom: .6rem; border-color: var(--accent); }
 form.suggestion p { margin: 0; }
 form.suggestion .context { font-size: .85rem; overflow-wrap: anywhere; }
-form.suggestion .fields { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .6rem; }
+form.suggestion .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
 form.suggestion .title { grid-column: 1 / -1; }
 form.suggestion .actions { justify-content: flex-end; }
-@media (max-width: 30rem) { form.suggestion .fields { grid-template-columns: 1fr 1fr; } form.suggestion .date { grid-column: 1 / -1; } }
+@media (max-width: 30rem) { form.suggestion .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } form.suggestion .date { grid-column: 1 / -1; } }
 .msg-error { color: var(--danger); font-size: .85rem; margin: .4rem 0 0; overflow-wrap: anywhere; }
 .wrap.fill { height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding-bottom: 1rem; }
 .wrap.fill #events { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -798,11 +797,37 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
 .month .outside .num { color: var(--muted); }
 .month .today .num { background: var(--accent); color: var(--accent-text); }
 .month .more { font-size: .75rem; color: var(--muted); text-decoration: none; }
+@media (max-width: 40rem) {
+  /* iOS zooms into fields under 16px, gives date and time inputs a native minimum width
+     that overflows narrow columns, centers their text and collapses them when empty. */
+  input, select { font-size: 16px; }
+  input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; }
+  ::-webkit-date-and-time-value { text-align: left; min-height: 1.45em; }
+  header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .6rem .75rem; margin-bottom: .75rem; }
+  .head-main, nav.views, .head-actions { display: contents; }
+  header h1, .user { display: none; }
+  nav.views .tabs { grid-area: 1 / 1 / 2 / 3; justify-self: start; }
+  header button.primary { grid-area: 1 / 3; padding: .45rem .7rem; font-size: .9rem; }
+  .tabs a, .move a { padding: .35rem .6rem; }
+  nav.views .move { grid-area: 2 / 1; }
+  nav.views h2 { grid-area: 2 / 2 / 3 / 4; font-size: .95rem; line-height: 1.2; }
+  .msg-status:not(.msg-error) { display: none; }
+  .suggestions:not(:has(form, .msg-error)) { margin-bottom: 0; }
+  .month { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .month .cell { padding: .15rem; }
+  .month .item { font-size: .65rem; padding: 1px 2px; }
+  .month .item span { display: none; }
+  .month .more { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 23rem) {
+  header button.primary { font-size: 0; padding: .2rem .8rem; }
+  header button.primary::before { content: "+"; font-size: 1.4rem; }
+}
 </style>
 </head>
 <body>
 <div class="wrap{{if .Grid}} fill{{end}}">
-<header><div class="head-main"><h1>Calendar</h1>{{template "views" .Events}}</div><div class="head-actions"><span class="user">{{.User}}</span><button class="primary" hx-get="{{.Events.NewURL}}" hx-target="#event-body" hx-swap="innerHTML">New event</button></div></header>
+<header><div class="head-main"><h1>Calendar</h1>{{template "views" .Events}}</div><div class="head-actions"><span class="user">{{.User}}</span><button class="primary" aria-label="New event" hx-get="{{.Events.NewURL}}" hx-target="#event-body" hx-swap="innerHTML">New event</button></div></header>
 <div id="error" role="alert"></div>
 {{template "suggestions" .Suggestions}}
 {{template "events" .Events}}
@@ -820,7 +845,9 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
     error.replaceChildren();
     dialog.querySelector(".error-slot").append(error);
     if (!dialog.open) dialog.showModal();
-    dialog.querySelector("input[name=summary]").focus();
+    dialog.scrollTop = 0;
+    // On touch screens focusing scrolls the dialog and can pop up the keyboard, hiding the heading.
+    if (matchMedia("(hover: hover)").matches) dialog.querySelector("input[name=summary]").focus({preventScroll: true});
   });
   // Only a click that starts on the backdrop closes it: a text selection dragged out of a field mustn't.
   let downOnBackdrop = false;

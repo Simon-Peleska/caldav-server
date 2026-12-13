@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Phone layout: the header takes two rows (view tabs and "New event", then Today/‹/› and the title), the month fits the screen with titles only, connection lines are hidden unless a source is down, the event dialog's and suggestions' date and time fields no longer overflow on iOS, and tapping a field no longer zooms the page. The dialog no longer focuses the title on touch screens, so the keyboard doesn't pop up and scroll the heading away.
 - Double-clicking a free spot in the day or week grid opens the add dialog at that half hour; in the all-day row or a month cell it opens an all-day event on that day.
 - Event dialog in the web UI: clicking or tapping an event (or Enter on it) opens it for editing or deleting; "New event" uses the same dialog. Location field, all-day checkbox, end date for multi-day events, and repeats (daily, weekly on chosen days, monthly, yearly; every N; until a date or N times). Edits keep alarms, notes and repeat rules the dialog can't show, and refuse with E-UI-EDIT-CONFLICT if a client changed the event meanwhile. The list's ✕ delete button is gone.
 - Day, week and month views in the web UI, next to the list: an hour grid for the day and the week (overlaps side by side, a line for now), a month of day cells with "+N more", Today/‹/› to move. They show repeating events on every day they fall on, e.g. the work schedule. Phones open on the day, everything else on the week; the list is one of the tabs and flows into columns on wide screens. The grids fill the window; the add form opens as a popup ("New event");
