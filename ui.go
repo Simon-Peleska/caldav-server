@@ -776,6 +776,7 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
 .item.past { opacity: .55; }
 .week { --head: 4.5rem; display: grid; grid-template-columns: 3rem repeat(var(--days), minmax(5.5rem, 1fr)); grid-template-rows: auto auto minmax(72rem, 1fr); min-height: 100%; }
 .week .head, .week .corner { position: sticky; top: 0; z-index: 2; height: var(--head); background: var(--card); text-align: center; padding: .6rem 0 .8rem; font-size: .85rem; color: var(--muted); border-bottom: 1px solid var(--line); }
+.week .head { border-left: 1px solid var(--line); }
 .week .head b { display: block; font-size: 1.2rem; color: var(--text); }
 .week .head.today b { color: var(--accent); }
 .week .label, .week .allday { position: sticky; top: var(--head); z-index: 2; background: var(--card); }
