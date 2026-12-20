@@ -56,14 +56,10 @@ func TestUIPageShowsCalDAVEvents(t *testing.T) {
 	if resp.Header.Get("Location") != "/" {
 		t.Fatalf("/alice/ redirects to %q", resp.Header.Get("Location"))
 	}
-	// Where the UI used to be, for installed home-screen apps and bookmarks.
-	for path, to := range map[string]string{"/~": "/", "/~/": "/", "/~/?view=week&date=2030-01-15": "/?view=week&date=2030-01-15", "/~/api/signal": "/api/signal", "/~//evil.com": "/evil.com", "/~/%2Fevil.com": "/evil.com", `/~/\evil.com`: "/evil.com"} {
-		resp, body = uiDo(t, ts, "alice", "GET", path, nil)
-		expectUIStatus(t, "old "+path, resp, body, http.StatusPermanentRedirect)
-		if resp.Header.Get("Location") != to {
-			t.Fatalf("%s redirects to %q, want %q", path, resp.Header.Get("Location"), to)
-		}
-	}
+	// The UI's old place is gone, not redirected.
+	resp, body = uiDo(t, ts, "alice", "GET", "/~/", nil)
+	expectUIStatus(t, "GET /~/", resp, body, http.StatusForbidden)
+	expectStatus(t, "POST /~/api/signal", do(t, ts, "alice", "POST", "/~/api/signal", `{"type":"left","place":"work"}`), http.StatusForbidden)
 	// Calendar apps still find the server at the root.
 	if got := do(t, ts, "alice", "PROPFIND", "/", "", "Depth", "0"); got.status != http.StatusMultiStatus || !strings.Contains(got.body, "current-user-principal") {
 		t.Fatalf("PROPFIND /: %d %s", got.status, got.body)

@@ -202,15 +202,6 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	// The web UI used to live under /~/; installed home-screen apps still start there.
-	if r.URL.Path == "/~" || strings.HasPrefix(r.URL.Path, "/~/") {
-		to := "/" + strings.TrimLeft(strings.TrimPrefix(r.URL.Path, "/~"), `/\`) // "//host" would leave the site
-		if r.URL.RawQuery != "" {
-			to += "?" + r.URL.RawQuery
-		}
-		http.Redirect(w, r, to, http.StatusPermanentRedirect)
-		return
-	}
 	first, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	isUI := uiRoots[first] || r.URL.Path == "/" && r.Method == http.MethodGet
 	if err := s.ensureDefaultCalendar(r.Context(), user); err != nil {

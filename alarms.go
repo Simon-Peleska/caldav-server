@@ -211,7 +211,7 @@ func parseDuration(s string) (time.Duration, bool) {
 // ── home-screen app ──────────────────────────────────────────────────────────
 
 const manifestJSON = `{
-  "name": "Calendar", "short_name": "Calendar", "id": "/~/", "start_url": "/", "scope": "/",
+  "name": "Calendar", "short_name": "Calendar", "id": "/", "start_url": "/", "scope": "/",
   "display": "standalone", "background_color": "#f6f6f4", "theme_color": "#2f6fdf",
   "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}]
 }`

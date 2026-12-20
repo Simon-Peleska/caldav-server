@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The web UI moved from `/~/` to the root (`/`, `/events`, …); old `/~/` links redirect. CalDAV stays at `/<user>/`, so calendar apps can use their own host name (`caldav.…`) and the browser `cal.…`. `/api/signal` and `/api/mail/catch-up` lost the `/~` too. User names `events`, `event`, `months`, `suggestions` and `api` are refused.
+- The web UI moved from `/~/` to the root (`/`, `/events`, …); old `/~/` links no longer work (re-add home-screen apps, Shortcuts must call `/api/signal`). CalDAV stays at `/<user>/`, so calendar apps can use their own host name (`caldav.…`) and the browser `cal.…`. `/api/signal` and `/api/mail/catch-up` lost the `/~` too. User names `events`, `event`, `months`, `suggestions` and `api` are refused.
 - `POST /api/signal` for iOS Shortcuts automations (left/arrived, home/work). Leaving work sets that day's "Arbeit" to end at the leaving time, as a single changed occurrence of the series, and says so in the Signal group. Signals are stored; repeats within 10 minutes are ignored. Errors carry `E-COACH-…` codes.
 - The day, week and month grids show single changed or cancelled occurrences of a repeating event (RECURRENCE-ID) at their new time instead of the original one.
 - Sidebar with a mini calendar: ☰ opens a column of months (with week numbers) that loads more as you scroll either way. Clicking a day opens the current view there; today and the shown days are marked. Scrolling stops on a month heading, and days are separate circles. A click beside it closes it; the scrollbar is hidden. Closed by default; on a computer it remembers being open, on a phone it covers the page.
