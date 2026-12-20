@@ -42,7 +42,7 @@ Appointments and tasks hidden in Signal and WhatsApp chats and in email become c
   - Tasks become events with a concrete time. The suggestion proposes the first free gap that fits, inside task hours (default 09:00–21:00), before the deadline (without one: within 7 days); the user can change it before approving. If nothing fits, it proposes the deadline and says so.
   - Task entries are marked as flexible, so the coach can move them later instead of treating them as fixed appointments.
 - **Privacy:** message text is stored only to give the AI context, and deleted after 7 days, as is the quoted message on a suggestion still open by then. The server log keeps the AI's answers (titles, times, places) under the system's log retention, for debugging. The AI runs on the Hetzner Inference API (EU, no storage of prompts or answers); the model is configurable.
-- **No silent failures:** the web UI shows whether Signal/WhatsApp/email are connected, when the last message came in, and the last error with its code (`E-SIGNAL-…`, `E-MAIL-…`).
+- **No silent failures:** when Signal/WhatsApp/email are down or have had an error since they last connected, the web UI says so: since when, when the last message came in, and the last error with its code (`E-SIGNAL-…`, `E-MAIL-…`). A healthy connection shows nothing.
 
 ## Coach (planned)
 

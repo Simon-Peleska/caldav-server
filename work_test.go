@@ -266,8 +266,8 @@ func TestWorkHoursAppointmentsAreMailed(t *testing.T) {
 		t.Fatalf("the attachment differs from the calendar part:\n%s", attachment)
 	}
 	smtp.expectNothing(t)
-	if line, down := s.msg.work.line(); down || !strings.Contains(line, "last message") {
-		t.Fatalf("status %q", line)
+	if line, _ := s.msg.work.line(); line != "" || s.msg.work.lastMessage.IsZero() {
+		t.Fatalf("status %q, last message %v", line, s.msg.work.lastMessage)
 	}
 
 	s.mailWorkEvents(context.Background(), now)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -630,5 +631,29 @@ func TestModelAPIErrorsAreShown(t *testing.T) {
 	s.processChats(context.Background(), time.Now().Add(time.Hour))
 	if page := do(t, ts, "alice", "GET", "/~/", "").body; !strings.Contains(page, "E-MSG-LLM-UNREACHABLE") {
 		t.Errorf("unreachable API not shown:\n%s", page)
+	}
+}
+
+func TestSourceStatusShowsOnlyCurrentProblems(t *testing.T) {
+	s, ts, _ := newMsgTestServer(t)
+	s.msg.signal = &sourceStatus{name: "Signal", since: time.Now()}
+	page := func() string { return do(t, ts, "alice", "GET", "/~/", "").body }
+	if p := page(); strings.Contains(p, "Signal:") {
+		t.Fatalf("a source that hasn't tried to connect yet is shown:\n%s", p)
+	}
+
+	s.msg.signal.failed("E-SIGNAL-CONNECT", errors.New("signal-cli is not reachable"))
+	if p := page(); !strings.Contains(p, `msg-status msg-error">Signal: not connected since`) {
+		t.Fatalf("a down source isn't shown as an error:\n%s", p)
+	}
+
+	s.msg.signal.ok()
+	if p := page(); strings.Contains(p, "Signal:") {
+		t.Fatalf("an error from before the reconnect is still shown:\n%s", p)
+	}
+
+	s.msg.signal.set(func(st *sourceStatus) { st.err, st.errAt = "E-SIGNAL-STORE disk full", time.Now() })
+	if p := page(); !strings.Contains(p, `<p class="msg-status">Signal: connected since`) || !strings.Contains(p, "E-SIGNAL-STORE disk full") {
+		t.Fatalf("an error while connected isn't shown:\n%s", p)
 	}
 }

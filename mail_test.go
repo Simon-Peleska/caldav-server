@@ -177,8 +177,8 @@ Nur am Freitag: alles billiger.
 	}
 
 	page := do(t, ts, "alice", "GET", "/~/", "").body
-	if !strings.Contains(page, "Email: connected since") || !strings.Contains(page, "last message") {
-		t.Errorf("page doesn't show the email status:\n%s", page)
+	if strings.Contains(page, "Email:") {
+		t.Errorf("page shows the status of a healthy email connection:\n%s", page)
 	}
 }
 

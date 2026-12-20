@@ -216,10 +216,15 @@ func (st *sourceStatus) failed(code string, err error) {
 	})
 }
 
-// line describes the status for the UI, and whether it is a problem.
+// line describes the status for the UI, and whether it is down. A source
+// gets no line before its first try, nor while connected unless it had an
+// error since it (re)connected: anything else would only be noise on the page.
 func (st *sourceStatus) line() (string, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if st.err == "" || st.connected && st.errAt.Before(st.since) {
+		return "", false
+	}
 	text := st.name + ": not connected since " + st.since.Format("2 Jan 15:04")
 	if st.connected {
 		text = st.name + ": connected since " + st.since.Format("2 Jan 15:04")
@@ -1021,6 +1026,9 @@ func (s *server) loadSuggestionsView(ctx context.Context, user string, now time.
 	v.PollURL = "/~/suggestions?v=" + version
 	for _, st := range s.msg.statuses() {
 		text, down := st.line()
+		if text == "" {
+			continue
+		}
 		v.Sources = append(v.Sources, sourceLine{text, down})
 	}
 	open, err := s.loadSuggestions(ctx, `state = 'open' ORDER BY created`)

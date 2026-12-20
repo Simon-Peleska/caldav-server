@@ -812,8 +812,6 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
   .tabs a, .move a { padding: .35rem .6rem; }
   nav.views .move { grid-area: 2 / 1; }
   nav.views h2 { grid-area: 2 / 2 / 3 / 4; font-size: .95rem; line-height: 1.2; }
-  .msg-status:not(.msg-error) { display: none; }
-  .suggestions:not(:has(form, .msg-error)) { margin-bottom: 0; }
   .month { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .month .cell { padding: .15rem; }
   .month .item { font-size: .65rem; padding: 1px 2px; }
