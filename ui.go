@@ -67,6 +67,9 @@ func (s *server) ui(w http.ResponseWriter, r *http.Request, user string) {
 		s.uiPage(w, r, user, view)
 	case "GET /~/events":
 		s.uiPoll(w, r, user, view)
+	case "GET /~/months":
+		log.Printf("ui %s: months from %s", user, r.URL.Query().Get("from"))
+		s.uiMonths(w, r, view)
 	case "GET /~/event":
 		log.Printf("ui %s: open event %q at %q", user, r.URL.Query().Get("name"), r.URL.Query().Get("at"))
 		s.uiEventForm(w, r, user, view)
@@ -120,6 +123,7 @@ const clearError = `<div id="error" role="alert" hx-swap-oob="innerHTML"></div>`
 type pageView struct {
 	User        string
 	Grid        bool
+	Side        sideView
 	Events      eventsView
 	Suggestions suggestionsView
 }
@@ -135,7 +139,7 @@ func (s *server) uiPage(w http.ResponseWriter, r *http.Request, user string, vie
 		uiError(w, http.StatusInternalServerError, "E-MSG-UI-PAGE", err)
 		return
 	}
-	render(w, "page", pageView{User: user, Grid: view.Mode != "list", Events: events, Suggestions: suggestions})
+	render(w, "page", pageView{User: user, Grid: view.Mode != "list", Side: newSideView(view, time.Now()), Events: events, Suggestions: suggestions})
 }
 
 func render(w http.ResponseWriter, name string, data any, extra ...string) {
@@ -683,8 +687,22 @@ var uiTemplates = template.Must(template.New("").Parse(`
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); }
-.wrap { padding: 1.5rem 1rem 4rem; }
+body { margin: 0; background: var(--bg); color: var(--text); display: flex; align-items: flex-start; }
+.wrap { padding: 1.5rem 1rem 4rem; flex: 1; min-width: 0; }
+#side { display: none; flex: none; width: 17rem; height: 100vh; height: 100dvh; position: sticky; top: 0; overflow-y: auto; overflow-anchor: none; scroll-snap-type: y mandatory; scroll-padding-top: 1rem; scrollbar-width: none; background: var(--card); border-right: 1px solid var(--line); padding: 1rem .75rem; }
+body.side-open #side { display: block; }
+#side::-webkit-scrollbar { display: none; }
+button.side-toggle { font: inherit; font-size: 1.1rem; line-height: 1; background: none; border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: .35rem .55rem; cursor: pointer; }
+button.side-toggle:hover { background: var(--bg); }
+.mini { margin-bottom: 2rem; scroll-snap-align: start; }
+.mini h3 { font-size: .85rem; margin: 0 0 .4rem; padding-left: .2rem; }
+.mini-grid { display: grid; grid-template-columns: 1.5rem repeat(7, 1fr); gap: .25rem 0; align-items: center; justify-items: center; font-size: .75rem; font-variant-numeric: tabular-nums; }
+.mini-grid span { color: var(--muted); }
+.mini-grid .wk { opacity: .7; font-size: .7rem; }
+.mini-grid a { display: grid; place-items: center; width: 1.65rem; height: 1.65rem; border-radius: 50%; color: var(--text); text-decoration: none; }
+.mini-grid a:hover { background: var(--bg); }
+.mini-grid a.shown { background: var(--accent-soft); }
+.mini-grid a.today { background: var(--accent); color: var(--accent-text); font-weight: 600; }
 header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem; }
 .head-main { display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap; }
 .head-actions { display: flex; align-items: center; gap: 1rem; }
@@ -804,14 +822,16 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
   input, select { font-size: 16px; }
   input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; }
   ::-webkit-date-and-time-value { text-align: left; min-height: 1.45em; }
-  header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .6rem .75rem; margin-bottom: .75rem; }
+  header { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: .6rem .75rem; margin-bottom: .75rem; }
   .head-main, nav.views, .head-actions { display: contents; }
   header h1, .user { display: none; }
-  nav.views .tabs { grid-area: 1 / 1 / 2 / 3; justify-self: start; }
-  header button.primary { grid-area: 1 / 3; padding: .45rem .7rem; font-size: .9rem; }
+  nav.views .tabs { grid-area: 1 / 1 / 2 / 4; justify-self: start; }
+  header button.primary { grid-area: 1 / 4; padding: .45rem .7rem; font-size: .9rem; }
   .tabs a, .move a { padding: .35rem .6rem; }
-  nav.views .move { grid-area: 2 / 1; }
-  nav.views h2 { grid-area: 2 / 2 / 3 / 4; font-size: .95rem; line-height: 1.2; }
+  header .side-toggle { grid-area: 2 / 1; padding: .3rem .5rem; }
+  nav.views .move { grid-area: 2 / 2; }
+  nav.views h2 { grid-area: 2 / 3 / 3 / 5; font-size: .95rem; line-height: 1.2; }
+  #side { position: fixed; left: 0; z-index: 10; width: min(17rem, 85vw); box-shadow: 0 0 2rem rgb(0 0 0 / .35); overscroll-behavior: contain; }
   .month { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .month .cell { padding: .15rem; }
   .month .item { font-size: .65rem; padding: 1px 2px; }
@@ -825,8 +845,13 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
 </style>
 </head>
 <body>
+<script>
+  // Set before the first paint, so an open sidebar doesn't flash in. Phones always start with it closed.
+  if (matchMedia("(min-width: 40.01rem) and (hover: hover)").matches && localStorage.getItem("side") === "open") document.body.classList.add("side-open");
+</script>
+{{template "side" .Side}}
 <div class="wrap{{if .Grid}} fill{{end}}">
-<header><div class="head-main"><h1>Calendar</h1>{{template "views" .Events}}</div><div class="head-actions"><span class="user">{{.User}}</span><button class="primary" aria-label="New event" hx-get="{{.Events.NewURL}}" hx-target="#event-body" hx-swap="innerHTML">New event</button></div></header>
+<header><div class="head-main"><button class="side-toggle" type="button" aria-label="Show months" aria-controls="side">☰</button><h1>Calendar</h1>{{template "views" .Events}}</div><div class="head-actions"><span class="user">{{.User}}</span><button class="primary" aria-label="New event" hx-get="{{.Events.NewURL}}" hx-target="#event-body" hx-swap="innerHTML">New event</button></div></header>
 <div id="error" role="alert"></div>
 {{template "suggestions" .Suggestions}}
 {{template "events" .Events}}
@@ -855,7 +880,10 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
   dialog.addEventListener("close", () => header.after(error));
 
   const newButton = document.querySelector("header .primary");
+  // The click that closes the sidebar widens the page, so the second click of that double-click lands on another day.
+  let sideClosedAt = -Infinity;
   document.addEventListener("dblclick", e => {
+    if (e.timeStamp - sideClosedAt < 500) return;
     const slot = e.target.closest("[data-add]");
     if (!slot || e.target.closest(".item, a")) return;
     let at = slot.dataset.add;
@@ -866,6 +894,73 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
     }
     getSelection().removeAllRanges();
     htmx.ajax("GET", newButton.getAttribute("hx-get") + "&at=" + encodeURIComponent(at), {source: newButton, target: "#event-body", swap: "innerHTML"});
+  });
+
+  // The sidebar's months: opened scrolled to the shown month, extended at either end while scrolling.
+  const side = document.getElementById("side");
+  const months = side.querySelector(".months");
+  const phone = matchMedia("(max-width: 40rem)");
+  const remembers = matchMedia("(min-width: 40.01rem) and (hover: hover)");
+  // After a failure that end stays as it is until the next page load, instead of retrying on every scroll.
+  const stopped = {top: false, bottom: false};
+  let placed = false, loading = false;
+  const placeMonths = () => {
+    if (placed || !document.body.classList.contains("side-open")) return;
+    placed = true;
+    side.scrollTop = months.querySelector(".current").offsetTop - parseFloat(getComputedStyle(side).scrollPaddingTop);
+  };
+  document.querySelectorAll(".side-toggle").forEach(b => b.addEventListener("click", () => {
+    const open = document.body.classList.toggle("side-open");
+    if (remembers.matches) localStorage.setItem("side", open ? "open" : "");
+    placeMonths();
+  }));
+  placeMonths();
+  // A click beside the sidebar closes it. Below 40rem the sidebar covers the page, so the tap does nothing else.
+  document.addEventListener("click", e => {
+    if (!document.body.classList.contains("side-open") || e.target.closest("#side, .side-toggle")) return;
+    document.body.classList.remove("side-open");
+    sideClosedAt = e.timeStamp;
+    if (remembers.matches) localStorage.setItem("side", "");
+    if (!phone.matches) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+  const more = async before => {
+    const end = before ? "top" : "bottom";
+    if (loading || stopped[end]) return;
+    loading = true;
+    const [y, m] = (before ? months.firstElementChild : months.lastElementChild).dataset.month.split("-").map(Number);
+    const from = new Date(y, m - 1 + (before ? -6 : 1), 1);
+    const url = side.dataset.url + "&from=" + from.getFullYear() + "-" + String(from.getMonth() + 1).padStart(2, "0");
+    try {
+      const res = await fetch(url);
+      const text = await res.text();
+      if (!res.ok) {
+        stopped[end] = true;
+        // Our own errors carry their code; a proxy's error page doesn't.
+        if (text.includes("E-UI-")) error.innerHTML = text;
+        else error.replaceChildren(Object.assign(document.createElement("p"), {textContent: "E-UI-MONTHS-STATUS could not load more months: HTTP " + res.status}));
+        return;
+      }
+      const anchor = months.firstElementChild, gap = anchor.offsetTop - side.scrollTop;
+      months.insertAdjacentHTML(before ? "afterbegin" : "beforeend", text);
+      // Months added above would push the visible ones down. Scroll snapping may already have
+      // kept them in place, so put the old first month back where it was rather than adding the height.
+      if (before) side.scrollTop = anchor.offsetTop - gap;
+    } catch (e) {
+      stopped[end] = true;
+      console.log("E-UI-MONTHS-FETCH", e);
+      error.replaceChildren(Object.assign(document.createElement("p"), {textContent: "E-UI-MONTHS-FETCH could not load more months: " + e.message}));
+    } finally {
+      loading = false;
+    }
+  };
+  // Two screens ahead, so a fling doesn't reach the end before the months arrive.
+  side.addEventListener("scroll", () => {
+    if (!placed) return;
+    const ahead = 2 * side.clientHeight;
+    if (side.scrollTop < ahead) more(true);
+    else if (side.scrollHeight - side.scrollTop - side.clientHeight < ahead) more(false);
   });
 
   // The week scrolls inside the page: start at 07:00, and keep the place when a poll re-renders it.

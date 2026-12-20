@@ -13,6 +13,7 @@ It has two parts:
 
 - CalDAV server with a default calendar per user, behind a reverse proxy that authenticates (`X-Remote-User`).
 - Web UI under `/~/` that lists, adds, edits and deletes events, with day, week, month and list views; it opens on the day on phones and on the week elsewhere.
+- A sidebar on the left, closed by default, shows a scrolling column of small months (with week numbers) that goes on in both directions. Picking a day opens the current view on that day; today and the days the view shows are marked. Scrolling always stops on a month heading, and a click outside the sidebar closes it. On a computer it stays open across page loads until closed; on a phone it covers the page and closes again.
 - Double-clicking a free spot in the day or week grid opens the add dialog starting at that half hour (one hour long); double-clicking the all-day row or a month cell opens it as an all-day event on that day.
 - Clicking or tapping an event opens a dialog to edit or delete it. The dialog has title, location, an all-day checkbox, start and end (an end date for multi-day events) and a repeat: daily, weekly (on chosen weekdays), monthly or yearly, every N, ending never, on a date or after N times. Edits change the whole series and keep everything the dialog doesn't show (alarms, notes, attendees, custom repeat rules).
 - Event alarms of the messages user are posted to the Signal notify group (see below); there is no other alarm channel.
