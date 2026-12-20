@@ -70,9 +70,9 @@ func (v uiView) link(path string, q url.Values) string {
 
 func pageURL(mode string, day time.Time) string {
 	if mode == "list" {
-		return "/~/?view=list"
+		return "/?view=list"
 	}
-	return "/~/?" + url.Values{"view": {mode}, "date": {day.Format("2006-01-02")}}.Encode()
+	return "/?" + url.Values{"view": {mode}, "date": {day.Format("2006-01-02")}}.Encode()
 }
 
 func midnight(t time.Time) time.Time {
@@ -291,7 +291,7 @@ func buildGrid(v uiView, objs []resource, now time.Time) gridView {
 		if ev.start.IsZero() {
 			continue
 		}
-		editURL := v.link("/~/event", url.Values{"name": {o.segs[2]}})
+		editURL := v.link("/event", url.Values{"name": {o.segs[2]}})
 		// A changed occurrence is shown at its new time instead of the one the rule gives.
 		versions := []eventInfo{ev}
 		for _, x := range ev.overrides {

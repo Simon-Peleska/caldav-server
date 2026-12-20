@@ -47,7 +47,7 @@ func TestLeavingWorkEndsThatDaysWork(t *testing.T) {
 		t.Fatalf("want one changed occurrence ending 18:30:\n%s", got)
 	}
 
-	resp, body := uiDo(t, ts, "alice", "GET", "/~/?view=week&date=2030-01-15", nil)
+	resp, body := uiDo(t, ts, "alice", "GET", "/?view=week&date=2030-01-15", nil)
 	expectUIStatus(t, "week", resp, body, http.StatusOK)
 	if n := strings.Count(body, "</span> Arbeit</div>"); n != 5 || !strings.Contains(body, `title="09:00–18:30 Arbeit"`) || strings.Count(body, `title="09:00–17:00 Arbeit"`) != 4 {
 		t.Fatalf("week should show Arbeit 5 times, the 15th until 18:30:\n%s", body)
@@ -140,13 +140,13 @@ func TestLeavingWorkKeepsClientChanges(t *testing.T) {
 	}
 
 	// Moving the series to 08:00 in the web UI keeps the changed days matched to their occurrences.
-	_, body := uiDo(t, ts, "alice", "GET", "/~/event?view=list&name=work.ics", nil)
-	resp, body := uiDo(t, ts, "alice", "PUT", "/~/events?view=list&name=work.ics", url.Values{"etag": {formETag(t, body)},
+	_, body := uiDo(t, ts, "alice", "GET", "/event?view=list&name=work.ics", nil)
+	resp, body := uiDo(t, ts, "alice", "PUT", "/events?view=list&name=work.ics", url.Values{"etag": {formETag(t, body)},
 		"summary": {"Arbeit"}, "date": {"2030-01-07"}, "start": {"08:00"}, "end": {"16:00"}, "freq": {"WEEKLY"}, "interval": {"1"},
 		"byday": {"MO", "TU", "WE", "TH", "FR"}, "ends": {"never"}})
 	expectUIStatus(t, "move the series", resp, body, http.StatusOK)
 	expectAll(t, "moved series", object(), "RECURRENCE-ID;TZID=Europe/Vienna:20300114T080000\r\n", "RECURRENCE-ID;TZID=Europe/Vienna:20300117T080000\r\n")
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/?view=day&date=2030-01-14", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/?view=day&date=2030-01-14", nil)
 	expectUIStatus(t, "day", resp, body, http.StatusOK)
 	if strings.Count(body, "</span> Arbeit</div>") != 1 || !strings.Contains(body, `title="09:00–16:00 Arbeit"`) {
 		t.Fatalf("Monday should show only its changed occurrence:\n%s", body)
@@ -163,7 +163,7 @@ func TestGridShowsChangedOccurrences(t *testing.T) {
 		"DTSTART;TZID=Europe/Vienna:20300117T100000\r\nDTEND;TZID=Europe/Vienna:20300117T120000\r\nEND:VEVENT\r\n"+
 		"BEGIN:VEVENT\r\nUID:work-weekdays\r\nRECURRENCE-ID;TZID=Europe/Vienna:20300118T090000\r\nSTATUS:CANCELLED\r\n"+
 		"DTSTART;TZID=Europe/Vienna:20300118T090000\r\nDTEND;TZID=Europe/Vienna:20300118T170000\r\nEND:VEVENT\r\n")
-	resp, body := uiDo(t, ts, "alice", "GET", "/~/?view=week&date=2030-01-15", nil)
+	resp, body := uiDo(t, ts, "alice", "GET", "/?view=week&date=2030-01-15", nil)
 	expectUIStatus(t, "week", resp, body, http.StatusOK)
 	if strings.Count(body, `title="09:00–17:00 Arbeit"`) != 3 || !strings.Contains(body, `title="10:00–12:00 Arbeit (late)"`) {
 		t.Fatalf("want Mon–Wed as planned, Thursday moved and Friday cancelled:\n%s", body)
@@ -184,7 +184,7 @@ func TestSignalAPI(t *testing.T) {
 		"DTEND;TZID=Europe/Vienna:"+week.Format("20060102")+"T233000\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\n")
 	signal := func(body string) reply {
 		t.Helper()
-		return do(t, ts, "alice", "POST", "/~/api/signal", body, "Content-Type", "application/json")
+		return do(t, ts, "alice", "POST", "/api/signal", body, "Content-Type", "application/json")
 	}
 
 	got := signal(`{"type":"left","place":"work"}`)
@@ -195,7 +195,7 @@ func TestSignalAPI(t *testing.T) {
 	if sent := <-f.sent; !strings.HasPrefix(sent.text, "🏢 Arbeit today now ends ") || !strings.Contains(sent.text, "(was 23:30)") {
 		t.Fatalf("Signal got %q", sent.text)
 	}
-	resp, body := uiDo(t, ts, "alice", "GET", "/~/?view=day&date="+now.Format("2006-01-02"), nil)
+	resp, body := uiDo(t, ts, "alice", "GET", "/?view=day&date="+now.Format("2006-01-02"), nil)
 	expectUIStatus(t, "day", resp, body, http.StatusOK)
 	if !strings.Contains(body, `title="00:00–`) || strings.Contains(body, `title="00:00–23:30 Arbeit"`) && clock != "23:30" {
 		t.Fatalf("today's work should end at about %s:\n%s", clock, body)

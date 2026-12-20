@@ -19,12 +19,14 @@
 - **Clicking a changed occurrence opens the series** in the dialog, with the series' times; saving there changes the series, not that day.
 - **Turning repeat off leaves overrides in the object**; they are ignored (not shown, not changed by the coach) while the event doesn't repeat.
 - **The first VEVENT is taken as the series.** `parseEvent` and the coach's "left work" assume the master comes before its overrides, as every client we've seen writes it; RFC 5545 doesn't require that order.
-- **The default view comes from the User-Agent** (`Mobi` → day, else week). iPads and Android tablets don't say `Mobi` and get the week; a phone in desktop mode gets the week too. Only `/~/` without `view` is affected, since every link names its view.
+- **The manifest `id` stays `/~/`** although the app moved to `/`: browsers only update an installed app whose id still matches. Home-screen apps on iOS never update their manifest; remove and re-add them to lose the URL bar they show after the `/~/` redirect.
+- **UI paths are reserved user names.** `events`, `event`, `months`, `suggestions`, `api`, `manifest.webmanifest`, `icon.png` and the htmx file name get 401 as users, since their CalDAV home would be the UI. Adding a UI route with a new first segment reserves another name; check no user has it.
+- **The default view comes from the User-Agent** (`Mobi` → day, else week). iPads and Android tablets don't say `Mobi` and get the week; a phone in desktop mode gets the week too. Only `/` without `view` is affected, since every link names its view.
 - **Tests run in Europe/Vienna** whatever the machine's zone: `TestMain` in `grid_test.go` sets `time.Local`, since the grid's DST cases need a zone with DST.
 - **Trying the UI locally:** the server needs `X-Remote-User`, which browsers don't send. Put any reverse proxy in front that sets it (a 15-line `httputil.ReverseProxy` does).
 - **Basic auth and the manifest:** browsers fetch the manifest without credentials unless the link has `crossorigin="use-credentials"`; without it the proxy answers 401 and the app isn't installable.
 - **`settings`, `push_devices` and `push_sent` are dropped on every start** (`alarmSchema`, left over from Web Push). Don't reuse those table names.
-- **Phones that had Web Push keep its service worker.** A 404 on `/~/sw.js` doesn't unregister it; it is harmless (no fetch handler, nothing sends to it).
+- **Phones that had Web Push keep its service worker.** A failed fetch of `/~/sw.js` (now redirected to `/sw.js`, which is refused) doesn't unregister it; it is harmless (no fetch handler, nothing sends to it).
 - **Reminders can come twice.** CalDAV clients (iOS Calendar, Thunderbird, …) fire VALARMs themselves, and so does the server. Events without a VALARM ("Alert: None") still notify at their start; there is no per-event opt-out.
 - **Alarms use the server's time zone** for floating times, and all-day events alarm at 09:00. Repeating events only alarm for their first occurrence.
 - **Suggestion times use the server's time zone** too: the model gets "now" in it and its answers are read as floating local times. Run the server with `TZ` set to the user's zone.

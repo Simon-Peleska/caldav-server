@@ -2,7 +2,7 @@ package main
 
 // The sidebar's mini calendar: a column of small months whose days open the
 // current view on that day. The page renders a year around the shown date;
-// the script fetches more from GET /~/months as the column is scrolled.
+// the script fetches more from GET /months as the column is scrolled.
 
 import (
 	"errors"
@@ -77,7 +77,7 @@ type sideView struct {
 
 func newSideView(view uiView, now time.Time) sideView {
 	first := time.Date(view.Date.Year(), view.Date.Month()-3, 1, 0, 0, 0, 0, time.Local)
-	return sideView{URL: view.link("/~/months", url.Values{}), Months: miniMonths(first, 12, view, now)}
+	return sideView{URL: view.link("/months", url.Values{}), Months: miniMonths(first, 12, view, now)}
 }
 
 // uiMonths answers the script's request for the months starting at "from".

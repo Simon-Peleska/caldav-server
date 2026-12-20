@@ -83,7 +83,7 @@ func newMsgTestServer(t *testing.T) (*server, *httptest.Server, *fakeModel) {
 		db.Close()
 	})
 	// The first request creates alice's calendar.
-	expectStatus(t, "page", do(t, ts, "alice", "GET", "/~/", ""), http.StatusOK)
+	expectStatus(t, "page", do(t, ts, "alice", "GET", "/", ""), http.StatusOK)
 	return s, ts, model
 }
 
@@ -168,13 +168,13 @@ func TestMessagesBecomeCalendarEntriesAfterApproval(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("%d calendar objects before approval", n)
 	}
-	page := do(t, ts, "alice", "GET", "/~/?view=list", "")
+	page := do(t, ts, "alice", "GET", "/?view=list", "")
 	for _, want := range []string{"Suggested from your messages", "Zahnarzt", "Fotos an Anna schicken", "Signal · Anna", "Task, about 45 min"} {
 		if !strings.Contains(page.body, want) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if strings.Contains(do(t, ts, "bob", "GET", "/~/", "").body, "Zahnarzt") {
+	if strings.Contains(do(t, ts, "bob", "GET", "/", "").body, "Zahnarzt") {
 		t.Error("another user sees alice's suggestions")
 	}
 
@@ -193,8 +193,8 @@ func TestMessagesBecomeCalendarEntriesAfterApproval(t *testing.T) {
 		}
 	}
 	// The user moves the appointment before approving.
-	r := do(t, ts, "alice", "POST", "/~/suggestions/approve", url.Values{"uid": {event.UID}, "summary": {"Zahnarzt Dr. Weber"}, "date": {tomorrow}, "start": {"15:30"}, "end": {"16:15"}}.Encode(),
-		"Content-Type", "application/x-www-form-urlencoded", "HX-Current-URL", ts.URL+"/~/?view=list")
+	r := do(t, ts, "alice", "POST", "/suggestions/approve", url.Values{"uid": {event.UID}, "summary": {"Zahnarzt Dr. Weber"}, "date": {tomorrow}, "start": {"15:30"}, "end": {"16:15"}}.Encode(),
+		"Content-Type", "application/x-www-form-urlencoded", "HX-Current-URL", ts.URL+"/?view=list")
 	expectStatus(t, "approve event", r, http.StatusOK)
 	if !strings.Contains(r.body, `id="events"`) || !strings.Contains(r.body, "Zahnarzt Dr. Weber") {
 		t.Errorf("approve doesn't refresh the event list:\n%s", r.body)
@@ -211,8 +211,8 @@ func TestMessagesBecomeCalendarEntriesAfterApproval(t *testing.T) {
 
 	day := time.Now().AddDate(0, 0, 2).Format("2006-01-02")
 	// Approved from the week view: the refreshed section stays a week.
-	r = do(t, ts, "alice", "POST", "/~/suggestions/approve", url.Values{"uid": {task.UID}, "summary": {task.Title}, "date": {day}, "start": {"10:00"}, "end": {"10:45"}}.Encode(),
-		"Content-Type", "application/x-www-form-urlencoded", "HX-Current-URL", ts.URL+"/~/?view=week&date="+day)
+	r = do(t, ts, "alice", "POST", "/suggestions/approve", url.Values{"uid": {task.UID}, "summary": {task.Title}, "date": {day}, "start": {"10:00"}, "end": {"10:45"}}.Encode(),
+		"Content-Type", "application/x-www-form-urlencoded", "HX-Current-URL", ts.URL+"/?view=week&date="+day)
 	expectStatus(t, "approve task", r, http.StatusOK)
 	if !strings.Contains(r.body, `<div class="week" style="--days:7">`) || !strings.Contains(r.body, task.Title) {
 		t.Errorf("approving from the week view doesn't answer with the week:\n%s", r.body)
@@ -225,7 +225,7 @@ func TestMessagesBecomeCalendarEntriesAfterApproval(t *testing.T) {
 	if len(approved) != 2 || approved[0].Quote != "" {
 		t.Errorf("approved suggestions should keep no message text: %+v", approved)
 	}
-	r = form(t, ts, "/~/suggestions/approve", url.Values{"uid": {task.UID}, "summary": {"again"}, "date": {day}})
+	r = form(t, ts, "/suggestions/approve", url.Values{"uid": {task.UID}, "summary": {"again"}, "date": {day}})
 	expectStatus(t, "approving twice", r, http.StatusNotFound)
 	if !strings.Contains(r.body, "E-MSG-UI-APPROVE-GONE") {
 		t.Errorf("no error code: %s", r.body)
@@ -243,11 +243,11 @@ func TestMessageSuggestionsCanBeRejected(t *testing.T) {
 		t.Fatalf("%d open suggestions, want 1", len(open))
 	}
 
-	poll := do(t, ts, "alice", "GET", "/~/?view=list", "")
-	version := strings.Split(strings.Split(poll.body, `/~/suggestions?v=`)[1], `"`)[0]
-	expectStatus(t, "unchanged poll", do(t, ts, "alice", "GET", "/~/suggestions?v="+version, ""), http.StatusNoContent)
+	poll := do(t, ts, "alice", "GET", "/?view=list", "")
+	version := strings.Split(strings.Split(poll.body, `/suggestions?v=`)[1], `"`)[0]
+	expectStatus(t, "unchanged poll", do(t, ts, "alice", "GET", "/suggestions?v="+version, ""), http.StatusNoContent)
 
-	r := form(t, ts, "/~/suggestions/reject?uid="+open[0].UID, url.Values{})
+	r := form(t, ts, "/suggestions/reject?uid="+open[0].UID, url.Values{})
 	expectStatus(t, "reject", r, http.StatusOK)
 	if strings.Contains(r.body, "Kino") {
 		t.Errorf("rejected suggestion still listed:\n%s", r.body)
@@ -256,7 +256,7 @@ func TestMessageSuggestionsCanBeRejected(t *testing.T) {
 	if len(rejected) != 1 || rejected[0].Quote != "" {
 		t.Errorf("rejected suggestion: %+v", rejected)
 	}
-	expectStatus(t, "poll after reject", do(t, ts, "alice", "GET", "/~/suggestions?v="+version, ""), http.StatusOK)
+	expectStatus(t, "poll after reject", do(t, ts, "alice", "GET", "/suggestions?v="+version, ""), http.StatusOK)
 	var n int
 	_ = s.db.QueryRow(`SELECT count(*) FROM objects WHERE user = 'alice'`).Scan(&n)
 	if n != 0 {
@@ -287,7 +287,7 @@ func TestMessageChangesUpdateSuggestions(t *testing.T) {
 		t.Fatalf("open suggestion wasn't updated in place: %+v", open)
 	}
 
-	expectStatus(t, "approve", form(t, ts, "/~/suggestions/approve", url.Values{"uid": {first.UID}, "summary": {"Treffen mit Anna"}, "date": {tomorrow}, "start": {"16:00"}}), http.StatusOK)
+	expectStatus(t, "approve", form(t, ts, "/suggestions/approve", url.Values{"uid": {first.UID}, "summary": {"Treffen mit Anna"}, "date": {tomorrow}, "start": {"16:00"}}), http.StatusOK)
 
 	// Changed after approval: a new suggestion that moves the entry.
 	store(t, s, "anna", "3", "Anna", "sorry, 17 Uhr?", false)
@@ -297,10 +297,10 @@ func TestMessageChangesUpdateSuggestions(t *testing.T) {
 	if len(open) != 1 || open[0].Replaces != first.UID {
 		t.Fatalf("want one suggestion replacing %s: %+v", first.UID, open)
 	}
-	if page := do(t, ts, "alice", "GET", "/~/", ""); !strings.Contains(page.body, "Change:") {
+	if page := do(t, ts, "alice", "GET", "/", ""); !strings.Contains(page.body, "Change:") {
 		t.Error("the move isn't shown as a change")
 	}
-	expectStatus(t, "approve move", form(t, ts, "/~/suggestions/approve", url.Values{"uid": {open[0].UID}, "summary": {"Treffen mit Anna"}, "date": {tomorrow}, "start": {"17:00"}}), http.StatusOK)
+	expectStatus(t, "approve move", form(t, ts, "/suggestions/approve", url.Values{"uid": {open[0].UID}, "summary": {"Treffen mit Anna"}, "date": {tomorrow}, "start": {"17:00"}}), http.StatusOK)
 
 	var n int
 	_ = s.db.QueryRow(`SELECT count(*) FROM objects WHERE user = 'alice'`).Scan(&n)
@@ -369,7 +369,7 @@ func TestEventsAlreadyInTheCalendarAreNotSuggested(t *testing.T) {
 
 	// The model "moves" an approved entry to where it already is.
 	kino := suggestionsIn(t, s, `title = 'Kino'`)[0]
-	expectStatus(t, "approve", form(t, ts, "/~/suggestions/approve", url.Values{"uid": {kino.UID}, "summary": {"Kino"}, "date": {day}, "start": {"20:00"}}), http.StatusOK)
+	expectStatus(t, "approve", form(t, ts, "/suggestions/approve", url.Values{"uid": {kino.UID}, "summary": {"Kino"}, "date": {day}, "start": {"20:00"}}), http.StatusOK)
 	store(t, s, "anna", "2", "Anna", "nicht vergessen, Kino um 20 Uhr!", false)
 	model.answer(items(item("event", "Kino", day+"T20:00", "", 2, kino.UID)))
 	s.processChats(context.Background(), time.Now().Add(6*time.Minute))
@@ -390,7 +390,7 @@ func TestBrokenModelAnswersAreRetriedThenSkipped(t *testing.T) {
 	if n := len(model.calls()); n != 1 {
 		t.Fatalf("model called %d times before the retry is due, want 1", n)
 	}
-	if page := do(t, ts, "alice", "GET", "/~/", ""); !strings.Contains(page.body, "E-MSG-LLM-JSON") {
+	if page := do(t, ts, "alice", "GET", "/", ""); !strings.Contains(page.body, "E-MSG-LLM-JSON") {
 		t.Error("the failure isn't shown on the page")
 	}
 
@@ -405,7 +405,7 @@ func TestBrokenModelAnswersAreRetriedThenSkipped(t *testing.T) {
 	if n := len(model.calls()); n != 3 {
 		t.Fatalf("chat read again after giving up (%d calls)", n)
 	}
-	if page := do(t, ts, "alice", "GET", "/~/", ""); !strings.Contains(page.body, "gave up on these messages") {
+	if page := do(t, ts, "alice", "GET", "/", ""); !strings.Contains(page.body, "gave up on these messages") {
 		t.Error("giving up isn't shown on the page")
 	}
 
@@ -417,7 +417,7 @@ func TestBrokenModelAnswersAreRetriedThenSkipped(t *testing.T) {
 	if open := suggestionsIn(t, s, `state = 'open'`); len(open) != 1 {
 		t.Fatalf("%d open suggestions after a fenced answer, want 1", len(open))
 	}
-	if page := do(t, ts, "alice", "GET", "/~/", ""); strings.Contains(page.body, "E-MSG-LLM") {
+	if page := do(t, ts, "alice", "GET", "/", ""); strings.Contains(page.body, "E-MSG-LLM") {
 		t.Error("the old error is still shown after a success")
 	}
 }
@@ -489,7 +489,7 @@ func TestOpenTasksDontShareASlot(t *testing.T) {
 	store(t, s, "anna", "1", "Anna", "kannst du die Bohrmaschine zurückbringen und den Kuchen backen?", false)
 	model.answer(items(item("task", "Bohrmaschine zurückbringen", "", "", 1, ""), item("task", "Kuchen backen", "", "", 1, "")))
 	s.processChats(context.Background(), time.Now().Add(3*time.Minute))
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	starts := strings.Split(page, `name="start" type="time" value="`)
 	if len(starts) != 3 { // the add form's start has no value attribute
 		t.Fatalf("want two suggestion forms with a start:\n%s", page)
@@ -509,7 +509,7 @@ func TestMoveAndNewItemFromOneMessageAreBothKept(t *testing.T) {
 	model.answer(items(item("event", "Zahnarzt", tomorrow+"T15:00", "", 1, "")))
 	s.processChats(ctx, now.Add(3*time.Minute))
 	first := suggestionsIn(t, s, `state = 'open'`)[0]
-	expectStatus(t, "approve", form(t, ts, "/~/suggestions/approve", url.Values{"uid": {first.UID}, "summary": {"Zahnarzt"}, "date": {tomorrow}, "start": {"15:00"}}), http.StatusOK)
+	expectStatus(t, "approve", form(t, ts, "/suggestions/approve", url.Values{"uid": {first.UID}, "summary": {"Zahnarzt"}, "date": {tomorrow}, "start": {"15:00"}}), http.StatusOK)
 
 	// The new task comes first, then the move, both from message 2.
 	store(t, s, "anna", "2", "Anna", "Zahnarzt doch 16 Uhr, und schick mir die Fotos", false)
@@ -530,7 +530,7 @@ func TestApprovingAMoveKeepsTheUsersEdits(t *testing.T) {
 	model.answer(items(item("event", "Zahnarzt", tomorrow+"T15:00", "", 1, "")))
 	s.processChats(ctx, now.Add(3*time.Minute))
 	first := suggestionsIn(t, s, `state = 'open'`)[0]
-	expectStatus(t, "approve", form(t, ts, "/~/suggestions/approve", url.Values{"uid": {first.UID}, "summary": {"Zahnarzt"}, "date": {tomorrow}, "start": {"15:00"}}), http.StatusOK)
+	expectStatus(t, "approve", form(t, ts, "/suggestions/approve", url.Values{"uid": {first.UID}, "summary": {"Zahnarzt"}, "date": {tomorrow}, "start": {"15:00"}}), http.StatusOK)
 
 	// The user adds an alarm and a note in their calendar app.
 	path := "/alice/calendar/" + first.UID + ".ics"
@@ -542,10 +542,10 @@ func TestApprovingAMoveKeepsTheUsersEdits(t *testing.T) {
 	model.answer(items(item("event", "Zahnarzt", tomorrow+"T17:00", "", 2, first.UID)))
 	s.processChats(ctx, now.Add(6*time.Minute))
 	move := suggestionsIn(t, s, `state = 'open'`)[0]
-	if page := do(t, ts, "alice", "GET", "/~/", "").body; !strings.Contains(page, "Moves “Zahnarzt” from") {
+	if page := do(t, ts, "alice", "GET", "/", "").body; !strings.Contains(page, "Moves “Zahnarzt” from") {
 		t.Errorf("the card doesn't say what the change moves:\n%s", page)
 	}
-	expectStatus(t, "approve move", form(t, ts, "/~/suggestions/approve", url.Values{"uid": {move.UID}, "summary": {"Zahnarzt"}, "date": {tomorrow}, "start": {"17:00"}}), http.StatusOK)
+	expectStatus(t, "approve move", form(t, ts, "/suggestions/approve", url.Values{"uid": {move.UID}, "summary": {"Zahnarzt"}, "date": {tomorrow}, "start": {"17:00"}}), http.StatusOK)
 	data := calendarObject(t, s, first.UID+".ics")
 	for _, want := range []string{"T170000", "LOCATION:Praxis Weber", "TRIGGER:-PT1H", "UID:" + first.UID} {
 		if !strings.Contains(data, want) {
@@ -572,7 +572,7 @@ func TestADeletedEntryIsNotMovedBack(t *testing.T) {
 	model.answer(items(item("event", "Zahnarzt", tomorrow+"T15:00", "", 1, "")))
 	s.processChats(ctx, now.Add(3*time.Minute))
 	first := suggestionsIn(t, s, `state = 'open'`)[0]
-	expectStatus(t, "approve", form(t, ts, "/~/suggestions/approve", url.Values{"uid": {first.UID}, "summary": {"Zahnarzt"}, "date": {tomorrow}, "start": {"15:00"}}), http.StatusOK)
+	expectStatus(t, "approve", form(t, ts, "/suggestions/approve", url.Values{"uid": {first.UID}, "summary": {"Zahnarzt"}, "date": {tomorrow}, "start": {"15:00"}}), http.StatusOK)
 	expectStatus(t, "delete", do(t, ts, "alice", "DELETE", "/alice/calendar/"+first.UID+".ics", ""), http.StatusNoContent)
 
 	store(t, s, "anna", "2", "Anna", "doch 17 Uhr", false)
@@ -613,7 +613,7 @@ func TestMessageTextGoesAfterAWeek(t *testing.T) {
 	if errs != 0 {
 		t.Errorf("%d errors (which may quote the model) kept after a week", errs)
 	}
-	if page := do(t, ts, "alice", "GET", "/~/", "").body; strings.Contains(page, "secret plans") || strings.Contains(page, "schick mir") {
+	if page := do(t, ts, "alice", "GET", "/", "").body; strings.Contains(page, "secret plans") || strings.Contains(page, "schick mir") {
 		t.Error("old message text still on the page")
 	}
 }
@@ -623,13 +623,13 @@ func TestModelAPIErrorsAreShown(t *testing.T) {
 	s.msg.token = "wrong"
 	store(t, s, "anna", "1", "Anna", "hi", false)
 	s.processChats(context.Background(), time.Now().Add(3*time.Minute))
-	if page := do(t, ts, "alice", "GET", "/~/", "").body; !strings.Contains(page, "E-MSG-LLM-HTTP") || !strings.Contains(page, "401") {
+	if page := do(t, ts, "alice", "GET", "/", "").body; !strings.Contains(page, "E-MSG-LLM-HTTP") || !strings.Contains(page, "401") {
 		t.Errorf("HTTP error not shown:\n%s", page)
 	}
 
 	s.msg.url = "http://127.0.0.1:1/v1"
 	s.processChats(context.Background(), time.Now().Add(time.Hour))
-	if page := do(t, ts, "alice", "GET", "/~/", "").body; !strings.Contains(page, "E-MSG-LLM-UNREACHABLE") {
+	if page := do(t, ts, "alice", "GET", "/", "").body; !strings.Contains(page, "E-MSG-LLM-UNREACHABLE") {
 		t.Errorf("unreachable API not shown:\n%s", page)
 	}
 }
@@ -637,7 +637,7 @@ func TestModelAPIErrorsAreShown(t *testing.T) {
 func TestSourceStatusShowsOnlyCurrentProblems(t *testing.T) {
 	s, ts, _ := newMsgTestServer(t)
 	s.msg.signal = &sourceStatus{name: "Signal", since: time.Now()}
-	page := func() string { return do(t, ts, "alice", "GET", "/~/", "").body }
+	page := func() string { return do(t, ts, "alice", "GET", "/", "").body }
 	if p := page(); strings.Contains(p, "Signal:") {
 		t.Fatalf("a source that hasn't tried to connect yet is shown:\n%s", p)
 	}

@@ -107,11 +107,11 @@ func TestUIDayWeekAndMonthViews(t *testing.T) {
 	putTimed(t, ts, "work", "Arbeit", time.Date(2030, 1, 7, 9, 0, 0, 0, time.Local), time.Date(2030, 1, 7, 17, 0, 0, 0, time.Local),
 		"RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "EXDATE:20300116T090000")
 
-	resp, body := uiDo(t, ts, "alice", "GET", "/~/?view=week&date=2030-01-15", nil)
+	resp, body := uiDo(t, ts, "alice", "GET", "/?view=week&date=2030-01-15", nil)
 	expectUIStatus(t, "week page", resp, body, http.StatusOK)
 	for _, want := range []string{`<div class="wrap fill">`, `<h1>Calendar</h1><nav class="views">`, `<h2>14 – 20 Jan 2030</h2>`, `class="on">Week</a>`,
-		`href="/~/?date=2030-01-08&amp;view=week"`, `href="/~/?date=2030-01-22&amp;view=week"`,
-		`hx-get="/~/events?ctag=`, `&amp;date=2030-01-15&amp;view=week"`, `hx-get="/~/event?date=2030-01-15&amp;view=week"`,
+		`href="/?date=2030-01-08&amp;view=week"`, `href="/?date=2030-01-22&amp;view=week"`,
+		`hx-get="/events?ctag=`, `&amp;date=2030-01-15&amp;view=week"`, `hx-get="/event?date=2030-01-15&amp;view=week"`,
 		`style="top:37.500%;height:33.333%;left:0.000%;width:100.000%" title="09:00–17:00 Arbeit · Praxis, Wien"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("week page lacks %q:\n%s", want, body)
@@ -122,7 +122,7 @@ func TestUIDayWeekAndMonthViews(t *testing.T) {
 	}
 
 	// Adding from the week view answers with the week, the new event in it.
-	resp, body = uiDo(t, ts, "alice", "POST", "/~/events?view=week&date=2030-01-15", url.Values{
+	resp, body = uiDo(t, ts, "alice", "POST", "/events?view=week&date=2030-01-15", url.Values{
 		"summary": {"Zahnarzt"}, "date": {"2030-01-16"}, "start": {"10:00"}, "end": {"10:30"}})
 	expectUIStatus(t, "add in week", resp, body, http.StatusOK)
 	if !strings.Contains(body, `<div class="week" style="--days:7">`) || !strings.Contains(body, "<span>10:00</span> Zahnarzt</div>") || strings.Contains(body, `class="views"`) {
@@ -145,7 +145,7 @@ func TestUIDayWeekAndMonthViews(t *testing.T) {
 		t.Fatalf("poll lost the week view:\n%s", body)
 	}
 	// Past midnight the event goes on in the next day's column, without a start time.
-	if !strings.Contains(body, "<span>22:00</span> Late</div>") || !strings.Contains(body, `style="top:0.000%;height:8.333%;left:0.000%;width:100.000%" title="22:00 Late · Praxis, Wien" hx-get="/~/event?date=2030-01-15&amp;name=late.ics&amp;view=week"`) {
+	if !strings.Contains(body, "<span>22:00</span> Late</div>") || !strings.Contains(body, `style="top:0.000%;height:8.333%;left:0.000%;width:100.000%" title="22:00 Late · Praxis, Wien" hx-get="/event?date=2030-01-15&amp;name=late.ics&amp;view=week"`) {
 		t.Fatalf("an event past midnight isn't split over both days:\n%s", body)
 	}
 
@@ -154,28 +154,28 @@ func TestUIDayWeekAndMonthViews(t *testing.T) {
 	expectStatus(t, "put ny", do(t, ts, "alice", "PUT", "/alice/calendar/ny.ics", ny), http.StatusCreated)
 	trip := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:trip\r\nSUMMARY:Skiurlaub\r\nDTSTART;VALUE=DATE:20300119\r\nDTEND;VALUE=DATE:20300121\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 	expectStatus(t, "put trip", do(t, ts, "alice", "PUT", "/alice/calendar/trip.ics", trip), http.StatusCreated)
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/?view=week&date=2030-01-15", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/?view=week&date=2030-01-15", nil)
 	expectUIStatus(t, "week page again", resp, body, http.StatusOK)
 	cols := strings.Split(body, `<div class="col`)
 	if len(cols) != 8 || !strings.Contains(cols[2], `style="top:0.000%;height:4.167%;left:0.000%;width:100.000%" title="00:00–01:00 NY call" hx-get=`) {
 		t.Fatalf("NY call isn't at midnight on Tuesday:\n%s", body)
 	}
-	if n := strings.Count(body, `<div class="item" title="All day Skiurlaub" hx-get="/~/event?date=2030-01-15&amp;name=trip.ics&amp;view=week"`); n != 2 {
+	if n := strings.Count(body, `<div class="item" title="All day Skiurlaub" hx-get="/event?date=2030-01-15&amp;name=trip.ics&amp;view=week"`); n != 2 {
 		t.Fatalf("Skiurlaub is in the all-day row %d times, want 2 (Sat, Sun):\n%s", n, body)
 	}
 
 	for i := range 4 {
 		putTimed(t, ts, fmt.Sprint("busy", i), fmt.Sprint("Busy ", i), time.Date(2030, 1, 17, 18+i, 0, 0, 0, time.Local), time.Date(2030, 1, 17, 18+i, 30, 0, 0, time.Local))
 	}
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/?view=month&date=2030-01-15", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/?view=month&date=2030-01-15", nil)
 	expectUIStatus(t, "month page", resp, body, http.StatusOK)
-	for _, want := range []string{`<h2>January 2030</h2>`, `class="on">Month</a>`, `<div class="cell outside" data-add="2029-12-31"><a class="num" href="/~/?date=2029-12-31&amp;view=day">31</a>`,
-		`href="/~/?date=2029-12-01&amp;view=month"`, `href="/~/?date=2030-02-01&amp;view=month"`} {
+	for _, want := range []string{`<h2>January 2030</h2>`, `class="on">Month</a>`, `<div class="cell outside" data-add="2029-12-31"><a class="num" href="/?date=2029-12-31&amp;view=day">31</a>`,
+		`href="/?date=2029-12-01&amp;view=month"`, `href="/?date=2030-02-01&amp;view=month"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("month page lacks %q:\n%s", want, body)
 		}
 	}
-	if !strings.Contains(body, `<span>19:00</span> Busy 1</div><a class="more" href="/~/?date=2030-01-17&amp;view=day">+2 more</a>`) {
+	if !strings.Contains(body, `<span>19:00</span> Busy 1</div><a class="more" href="/?date=2030-01-17&amp;view=day">+2 more</a>`) {
 		t.Fatalf("a full day doesn't end in +2 more:\n%s", body)
 	}
 	// 7 Jan to 1 Feb is 20 workdays, one of them off.
@@ -183,10 +183,10 @@ func TestUIDayWeekAndMonthViews(t *testing.T) {
 		t.Fatalf("month shows Arbeit %d times, want 19:\n%s", n, body)
 	}
 
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/?view=day&date=2030-01-15", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/?view=day&date=2030-01-15", nil)
 	expectUIStatus(t, "day page", resp, body, http.StatusOK)
 	for _, want := range []string{`<h2>Tuesday, 15 January 2030</h2>`, `class="on">Day</a>`, `<div class="week" style="--days:1">`,
-		`href="/~/?date=2030-01-14&amp;view=day"`, `href="/~/?date=2030-01-16&amp;view=day"`, `hx-get="/~/event?date=2030-01-15&amp;view=day"`,
+		`href="/?date=2030-01-14&amp;view=day"`, `href="/?date=2030-01-16&amp;view=day"`, `hx-get="/event?date=2030-01-15&amp;view=day"`,
 		`<div class="allday" data-add="2030-01-15">`, `<div class="col" data-add="2030-01-15">`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("day page lacks %q:\n%s", want, body)
@@ -197,28 +197,28 @@ func TestUIDayWeekAndMonthViews(t *testing.T) {
 	}
 
 	// Without a view in the URL, phones get the day and everything else the week.
-	_, body = uiDo(t, ts, "alice", "GET", "/~/", nil, "User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
-	if !strings.Contains(body, `class="on">Week</a>`) || !strings.Contains(body, `hx-get="/~/event?date=`) {
+	_, body = uiDo(t, ts, "alice", "GET", "/", nil, "User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
+	if !strings.Contains(body, `class="on">Week</a>`) || !strings.Contains(body, `hx-get="/event?date=`) {
 		t.Fatalf("a desktop doesn't get the week:\n%s", body)
 	}
-	_, body = uiDo(t, ts, "alice", "GET", "/~/", nil, "User-Agent", "Mozilla/5.0 (Linux; Android 16; Pixel 9) Mobile Safari/537.36")
-	if !strings.Contains(body, `class="on">Day</a>`) || !strings.Contains(body, `hx-get="/~/event?date=`+time.Now().Format("2006-01-02")+`&amp;view=day"`) {
+	_, body = uiDo(t, ts, "alice", "GET", "/", nil, "User-Agent", "Mozilla/5.0 (Linux; Android 16; Pixel 9) Mobile Safari/537.36")
+	if !strings.Contains(body, `class="on">Day</a>`) || !strings.Contains(body, `hx-get="/event?date=`+time.Now().Format("2006-01-02")+`&amp;view=day"`) {
 		t.Fatalf("a phone doesn't get the day:\n%s", body)
 	}
 
 	// A page from before the views polls without one and gets what it shows: the list.
-	_, body = uiDo(t, ts, "alice", "GET", "/~/events", nil, "User-Agent", "Mozilla/5.0 (Linux; Android 16; Pixel 9) Mobile Safari/537.36")
+	_, body = uiDo(t, ts, "alice", "GET", "/events", nil, "User-Agent", "Mozilla/5.0 (Linux; Android 16; Pixel 9) Mobile Safari/537.36")
 	if !strings.Contains(body, `<div class="days">`) {
 		t.Fatalf("a poll without a view isn't the list:\n%s", body)
 	}
 
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/?view=list", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/?view=list", nil)
 	expectUIStatus(t, "list page", resp, body, http.StatusOK)
-	if !strings.Contains(body, `<dialog id="event">`) || strings.Contains(body, "/~/push/") {
+	if !strings.Contains(body, `<dialog id="event">`) || strings.Contains(body, "/push/") {
 		t.Fatalf("there is no event dialog, or the notifications card is back:\n%s", body)
 	}
 	if strings.Contains(body, "wrap fill") || !strings.Contains(body, `class="on">List</a>`) || !strings.Contains(body, `<div class="days">`) ||
-		!strings.Contains(body, `hx-get="/~/event?view=list"`) || !strings.Contains(body, `href="/~/?view=list&past=1"`) {
+		!strings.Contains(body, `hx-get="/event?view=list"`) || !strings.Contains(body, `href="/?view=list&past=1"`) {
 		t.Fatalf("list page is not the list:\n%s", body)
 	}
 }

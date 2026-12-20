@@ -33,37 +33,37 @@ func expectAll(t *testing.T, what, body string, wants ...string) {
 func TestUIEventDialogAddEditDelete(t *testing.T) {
 	ts := newTestServer(t, t.TempDir())
 
-	resp, body := uiDo(t, ts, "alice", "GET", "/~/event?view=week&date=2099-03-04", nil)
+	resp, body := uiDo(t, ts, "alice", "GET", "/event?view=week&date=2099-03-04", nil)
 	expectUIStatus(t, "new form", resp, body, http.StatusOK)
-	expectAll(t, "new form", body, "<h2>New event</h2>", `hx-post="/~/events?date=2099-03-04&amp;view=week"`,
+	expectAll(t, "new form", body, "<h2>New event</h2>", `hx-post="/events?date=2099-03-04&amp;view=week"`,
 		`name="date" type="date" required value="2099-03-04"`, `value="WE" checked>Wed`)
 	if strings.Contains(body, "Delete") || strings.Contains(body, `name="etag"`) {
 		t.Fatalf("new form offers delete or carries an etag:\n%s", body)
 	}
 
 	// A double click on the grid asks for the form at that time, or as all day on that date.
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=week&date=2099-03-04&at=2099-03-05T14:30", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/event?view=week&date=2099-03-04&at=2099-03-05T14:30", nil)
 	expectUIStatus(t, "new form at a time", resp, body, http.StatusOK)
 	expectAll(t, "new form at a time", body, `name="date" type="date" required value="2099-03-05"`,
 		`name="start" type="time" value="14:30"`, `name="end" type="time" value="15:30"`, `value="TH" checked>Thu`)
 	if strings.Contains(body, `name="allday" checked`) {
 		t.Fatalf("form at a time is all day:\n%s", body)
 	}
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=week&date=2099-03-04&at=2099-03-05T23:30", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/event?view=week&date=2099-03-04&at=2099-03-05T23:30", nil)
 	expectUIStatus(t, "new form late at night", resp, body, http.StatusOK)
 	expectAll(t, "new form late at night", body, `name="start" type="time" value="23:30"`, `name="end" type="time" value=""`)
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=month&date=2099-03-04&at=2099-03-20", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/event?view=month&date=2099-03-04&at=2099-03-20", nil)
 	expectUIStatus(t, "new all-day form", resp, body, http.StatusOK)
 	expectAll(t, "new all-day form", body, `name="date" type="date" required value="2099-03-20"`, `name="allday" checked`)
 	// Spring forward: the clock still reads 02:30–03:30, though 02:30 doesn't exist that day in Vienna.
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=week&date=2026-03-29&at=2026-03-29T02:30", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/event?view=week&date=2026-03-29&at=2026-03-29T02:30", nil)
 	expectUIStatus(t, "new form in the DST gap", resp, body, http.StatusOK)
 	expectAll(t, "new form in the DST gap", body, `name="start" type="time" value="02:30"`, `name="end" type="time" value="03:30"`)
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=week&date=2099-03-04&at=2099-13-40", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/event?view=week&date=2099-03-04&at=2099-13-40", nil)
 	expectUIStatus(t, "new form with a bad at", resp, body, http.StatusOK)
 	expectAll(t, "new form with a bad at", body, `name="date" type="date" required value="2099-03-04"`, `name="start" type="time" value=""`)
 
-	resp, body = uiDo(t, ts, "alice", "POST", "/~/events?view=list", url.Values{
+	resp, body = uiDo(t, ts, "alice", "POST", "/events?view=list", url.Values{
 		"summary": {"Yoga"}, "location": {"Studio 2, Wien"}, "date": {"2099-03-02"}, "start": {"18:00"}, "end": {"19:30"},
 		"freq": {"WEEKLY"}, "interval": {"2"}, "byday": {"WE", "MO"}, "ends": {"count"}, "count": {"6"}})
 	expectUIStatus(t, "add", resp, body, http.StatusOK)
@@ -75,10 +75,10 @@ func TestUIEventDialogAddEditDelete(t *testing.T) {
 	expectAll(t, "stored event", stored.body, "LOCATION:Studio 2\\, Wien\r\n", "DTSTART:20990302T180000\r\n", "DTEND:20990302T193000\r\n",
 		"RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=6\r\n")
 
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=list&name="+name[1], nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/event?view=list&name="+name[1], nil)
 	expectUIStatus(t, "edit form", resp, body, http.StatusOK)
-	expectAll(t, "edit form", body, "<h2>Edit event</h2>", `hx-put="/~/events?name=`+name[1]+`&amp;view=list"`,
-		`hx-delete="/~/events?name=`+name[1]+`&amp;view=list"`, `value="Yoga"`, `value="Studio 2, Wien"`,
+	expectAll(t, "edit form", body, "<h2>Edit event</h2>", `hx-put="/events?name=`+name[1]+`&amp;view=list"`,
+		`hx-delete="/events?name=`+name[1]+`&amp;view=list"`, `value="Yoga"`, `value="Studio 2, Wien"`,
 		`name="start" type="time" value="18:00"`, `name="end" type="time" value="19:30"`, `name="end_date" type="date" value=""`,
 		`<option value="WEEKLY" selected>`, `name="interval" type="number" min="1" max="999" value="2"`,
 		`value="MO" checked>Mon`, `value="WE" checked>Wed`, `value="TU">Tue`, `value="count" checked`, `value="6"`,
@@ -87,7 +87,7 @@ func TestUIEventDialogAddEditDelete(t *testing.T) {
 
 	// Edited into a two-day, all-day, one-off event without a location.
 	edit := url.Values{"etag": {etag}, "summary": {"Retreat"}, "allday": {"on"}, "date": {"2099-03-03"}, "end_date": {"2099-03-04"}}
-	resp, body = uiDo(t, ts, "alice", "PUT", "/~/events?view=list&name="+name[1], edit)
+	resp, body = uiDo(t, ts, "alice", "PUT", "/events?view=list&name="+name[1], edit)
 	expectUIStatus(t, "edit", resp, body, http.StatusOK)
 	expectAll(t, "list after edit", body, "Retreat", "until Wed 4 Mar", `<div id="error" role="alert" hx-swap-oob="innerHTML"></div>`)
 	stored = do(t, ts, "alice", "GET", "/alice/calendar/"+name[1], "")
@@ -99,21 +99,21 @@ func TestUIEventDialogAddEditDelete(t *testing.T) {
 	}
 
 	// The form was opened before that edit: saving it again would undo it.
-	resp, body = uiDo(t, ts, "alice", "PUT", "/~/events?view=list&name="+name[1], edit)
+	resp, body = uiDo(t, ts, "alice", "PUT", "/events?view=list&name="+name[1], edit)
 	expectUIStatus(t, "stale edit", resp, body, http.StatusConflict)
 	expectAll(t, "stale edit", body, "E-UI-EDIT-CONFLICT")
 
-	_, body = uiDo(t, ts, "alice", "GET", "/~/event?view=list&name="+name[1], nil)
+	_, body = uiDo(t, ts, "alice", "GET", "/event?view=list&name="+name[1], nil)
 	expectAll(t, "all-day form", body, `name="allday" checked`, `name="end_date" type="date" value="2099-03-04"`, `<option value="" selected>Never</option>`)
 
-	resp, body = uiDo(t, ts, "alice", "DELETE", "/~/events?view=list&name="+name[1], nil)
+	resp, body = uiDo(t, ts, "alice", "DELETE", "/events?view=list&name="+name[1], nil)
 	expectUIStatus(t, "delete", resp, body, http.StatusOK)
 	expectStatus(t, "caldav get after delete", do(t, ts, "alice", "GET", "/alice/calendar/"+name[1], ""), http.StatusNotFound)
 
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/event?view=list&name="+name[1], nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/event?view=list&name="+name[1], nil)
 	expectUIStatus(t, "open deleted", resp, body, http.StatusNotFound)
 	expectAll(t, "open deleted", body, "E-UI-OPEN-GONE")
-	resp, body = uiDo(t, ts, "alice", "PUT", "/~/events?view=list&name="+name[1], edit)
+	resp, body = uiDo(t, ts, "alice", "PUT", "/events?view=list&name="+name[1], edit)
 	expectUIStatus(t, "edit deleted", resp, body, http.StatusNotFound)
 	expectAll(t, "edit deleted", body, "E-UI-EDIT-GONE")
 }
@@ -132,12 +132,12 @@ func TestUIEditKeepsWhatTheFormDoesNotShow(t *testing.T) {
 		"BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Board\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 	expectStatus(t, "put", do(t, ts, "alice", "PUT", "/alice/calendar/board.ics", ics), http.StatusCreated)
 
-	_, body := uiDo(t, ts, "alice", "GET", "/~/event?view=list&name=board.ics", nil)
+	_, body := uiDo(t, ts, "alice", "GET", "/event?view=list&name=board.ics", nil)
 	expectAll(t, "form", body, `<option value="KEEP" selected>Custom: FREQ=MONTHLY;BYDAY=2TU</option>`,
 		`name="start" type="time" value="09:00"`, "Times are in America/New_York.")
 	etag := formETag(t, body)
 
-	resp, body := uiDo(t, ts, "alice", "PUT", "/~/events?view=list&name=board.ics", url.Values{"etag": {etag},
+	resp, body := uiDo(t, ts, "alice", "PUT", "/events?view=list&name=board.ics", url.Values{"etag": {etag},
 		"summary": {"Board meeting"}, "date": {"2099-01-12"}, "start": {"10:00"}, "end": {"11:30"}, "freq": {"KEEP"}})
 	expectUIStatus(t, "edit", resp, body, http.StatusOK)
 	stored := do(t, ts, "alice", "GET", "/alice/calendar/board.ics", "").body
@@ -150,19 +150,19 @@ func TestUIEditKeepsWhatTheFormDoesNotShow(t *testing.T) {
 	}
 
 	// A daily rule ending on a day ends at that day's last second in New York, in UTC.
-	_, body = uiDo(t, ts, "alice", "GET", "/~/event?view=list&name=board.ics", nil)
+	_, body = uiDo(t, ts, "alice", "GET", "/event?view=list&name=board.ics", nil)
 	etag = formETag(t, body)
-	resp, body = uiDo(t, ts, "alice", "PUT", "/~/events?view=list&name=board.ics", url.Values{"etag": {etag},
+	resp, body = uiDo(t, ts, "alice", "PUT", "/events?view=list&name=board.ics", url.Values{"etag": {etag},
 		"summary": {"Board meeting"}, "date": {"2099-01-12"}, "start": {"10:00"}, "freq": {"DAILY"}, "ends": {"until"}, "until": {"2099-04-01"}})
 	expectUIStatus(t, "edit until", resp, body, http.StatusOK)
 	stored = do(t, ts, "alice", "GET", "/alice/calendar/board.ics", "").body
 	expectAll(t, "daily event", stored, "RRULE:FREQ=DAILY;UNTIL=20990402T035959Z\r\n", "DTEND;TZID=America/New_York:20990112T110000\r\n")
 
 	// All day now: the excluded date would no longer match the start's type.
-	_, body = uiDo(t, ts, "alice", "GET", "/~/event?view=list&name=board.ics", nil)
+	_, body = uiDo(t, ts, "alice", "GET", "/event?view=list&name=board.ics", nil)
 	expectAll(t, "daily form", body, `<option value="DAILY" selected>`, `value="until" checked`, `name="until" type="date" value="2099-04-01"`)
 	etag = formETag(t, body)
-	resp, body = uiDo(t, ts, "alice", "PUT", "/~/events?view=list&name=board.ics", url.Values{"etag": {etag},
+	resp, body = uiDo(t, ts, "alice", "PUT", "/events?view=list&name=board.ics", url.Values{"etag": {etag},
 		"summary": {"Board day"}, "allday": {"on"}, "date": {"2099-01-12"}, "freq": {"DAILY"}, "ends": {"until"}, "until": {"2099-04-01"}})
 	expectUIStatus(t, "edit all day", resp, body, http.StatusOK)
 	stored = do(t, ts, "alice", "GET", "/alice/calendar/board.ics", "").body
@@ -179,13 +179,13 @@ func TestUIEditOtherClientsEvents(t *testing.T) {
 	put := func(name, props string) string {
 		ics := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:" + name + "\r\nDTSTAMP:20990101T000000Z\r\nSUMMARY:" + name + "\r\n" + props + "END:VEVENT\r\nEND:VCALENDAR\r\n"
 		expectStatus(t, "put "+name, do(t, ts, "alice", "PUT", "/alice/calendar/"+name+".ics", ics), http.StatusCreated)
-		_, body := uiDo(t, ts, "alice", "GET", "/~/event?view=list&name="+name+".ics", nil)
+		_, body := uiDo(t, ts, "alice", "GET", "/event?view=list&name="+name+".ics", nil)
 		return body
 	}
 	save := func(name string, form url.Values) string {
-		_, body := uiDo(t, ts, "alice", "GET", "/~/event?view=list&name="+name+".ics", nil)
+		_, body := uiDo(t, ts, "alice", "GET", "/event?view=list&name="+name+".ics", nil)
 		form.Set("etag", formETag(t, body))
-		resp, body := uiDo(t, ts, "alice", "PUT", "/~/events?view=list&name="+name+".ics", form)
+		resp, body := uiDo(t, ts, "alice", "PUT", "/events?view=list&name="+name+".ics", form)
 		expectUIStatus(t, "save "+name, resp, body, http.StatusOK)
 		return do(t, ts, "alice", "GET", "/alice/calendar/"+name+".ics", "").body
 	}
@@ -233,7 +233,7 @@ func TestUIEventDialogErrors(t *testing.T) {
 	todo := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:todo\r\nSUMMARY:Taxes\r\nDUE:20990101T100000\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
 	expectStatus(t, "put todo", do(t, ts, "alice", "PUT", "/alice/calendar/todo.ics", todo), http.StatusCreated)
 	expectStatus(t, "put event", do(t, ts, "alice", "PUT", "/alice/calendar/a.ics", event("a")), http.StatusCreated)
-	_, form := uiDo(t, ts, "alice", "GET", "/~/event?view=list&name=a.ics", nil)
+	_, form := uiDo(t, ts, "alice", "GET", "/event?view=list&name=a.ics", nil)
 	etag := formETag(t, form)
 
 	cases := []struct {
@@ -242,12 +242,12 @@ func TestUIEventDialogErrors(t *testing.T) {
 		status       int
 		code         string
 	}{
-		{"GET", "/~/event?view=list&name=../x.ics", nil, http.StatusBadRequest, "E-UI-OPEN-BAD-EVENT"},
-		{"GET", "/~/event?view=list&name=todo.ics", nil, http.StatusUnprocessableEntity, "E-UI-OPEN-TODO"},
-		{"PUT", "/~/events?view=list&name=no-suffix", url.Values{}, http.StatusBadRequest, "E-UI-EDIT-BAD-EVENT"},
-		{"PUT", "/~/events?view=list&name=todo.ics", url.Values{"etag": {do(t, ts, "alice", "GET", "/alice/calendar/todo.ics", "").etag}, "summary": {"x"}}, http.StatusUnprocessableEntity, "E-UI-EDIT-TODO"},
-		{"PUT", "/~/events?view=list&name=a.ics", url.Values{"etag": {etag}, "summary": {"x"}, "date": {"2099-01-01"}}, http.StatusUnprocessableEntity, "E-UI-FORM-START"},
-		{"PUT", "/~/events?view=list&name=a.ics", url.Values{"etag": {etag}, "summary": {""}}, http.StatusUnprocessableEntity, "E-UI-EVENT-SUMMARY"},
+		{"GET", "/event?view=list&name=../x.ics", nil, http.StatusBadRequest, "E-UI-OPEN-BAD-EVENT"},
+		{"GET", "/event?view=list&name=todo.ics", nil, http.StatusUnprocessableEntity, "E-UI-OPEN-TODO"},
+		{"PUT", "/events?view=list&name=no-suffix", url.Values{}, http.StatusBadRequest, "E-UI-EDIT-BAD-EVENT"},
+		{"PUT", "/events?view=list&name=todo.ics", url.Values{"etag": {do(t, ts, "alice", "GET", "/alice/calendar/todo.ics", "").etag}, "summary": {"x"}}, http.StatusUnprocessableEntity, "E-UI-EDIT-TODO"},
+		{"PUT", "/events?view=list&name=a.ics", url.Values{"etag": {etag}, "summary": {"x"}, "date": {"2099-01-01"}}, http.StatusUnprocessableEntity, "E-UI-FORM-START"},
+		{"PUT", "/events?view=list&name=a.ics", url.Values{"etag": {etag}, "summary": {""}}, http.StatusUnprocessableEntity, "E-UI-EVENT-SUMMARY"},
 	}
 	for _, c := range cases {
 		resp, body := uiDo(t, ts, "alice", c.method, c.path, c.form)
@@ -257,8 +257,8 @@ func TestUIEventDialogErrors(t *testing.T) {
 		}
 	}
 	// Bob can't open or change alice's event.
-	resp, body := uiDo(t, ts, "bob", "GET", "/~/event?view=list&name=a.ics", nil)
+	resp, body := uiDo(t, ts, "bob", "GET", "/event?view=list&name=a.ics", nil)
 	expectUIStatus(t, "bob opens", resp, body, http.StatusNotFound)
-	resp, body = uiDo(t, ts, "bob", "PUT", "/~/events?view=list&name=a.ics", url.Values{"etag": {etag}, "summary": {"mine"}, "date": {"2099-01-01"}, "allday": {"on"}})
+	resp, body = uiDo(t, ts, "bob", "PUT", "/events?view=list&name=a.ics", url.Values{"etag": {etag}, "summary": {"mine"}, "date": {"2099-01-01"}, "allday": {"on"}})
 	expectUIStatus(t, "bob edits", resp, body, http.StatusNotFound)
 }

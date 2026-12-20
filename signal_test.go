@@ -102,13 +102,13 @@ func TestSignalMessagesReachTheModel(t *testing.T) {
 		t.Errorf("re-delivered message is in the prompt twice:\n%s", prompts)
 	}
 
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	for _, want := range []string{"Signal: not connected since", "last message", "E-SIGNAL-CLOSED"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if strings.Contains(do(t, ts, "bob", "GET", "/~/", "").body, "Signal:") {
+	if strings.Contains(do(t, ts, "bob", "GET", "/", "").body, "Signal:") {
 		t.Error("another user sees alice's Signal status")
 	}
 }
@@ -117,7 +117,7 @@ func TestSignalReceiveErrorsAreShown(t *testing.T) {
 	s, ts, _ := newMsgTestServer(t)
 	s.msg.signal = &sourceStatus{name: "Signal", connected: true, since: time.Now()}
 	s.handleSignalLine(context.Background(), []byte(`{"jsonrpc":"2.0","method":"receive","params":{"error":{"code":-1,"message":"ProtocolUntrustedIdentityException"},"account":"+43660999"}}`))
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	if !strings.Contains(page, "Signal: connected since") || !strings.Contains(page, "E-SIGNAL-RECEIVE signal-cli could not receive a message") {
 		t.Errorf("page doesn't show the receive error:\n%s", page)
 	}
@@ -175,7 +175,7 @@ func TestSignalUnreachable(t *testing.T) {
 	if after, _ := s.suggestionsVersion(context.Background()); after == before {
 		t.Error("the poll version doesn't change with the Signal status, so the page wouldn't update")
 	}
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	if !strings.Contains(page, `msg-status msg-error`) || !strings.Contains(page, "E-SIGNAL-CONNECT signal-cli is not reachable") {
 		t.Errorf("page doesn't show the connection error:\n%s", page)
 	}
@@ -422,20 +422,20 @@ func TestSignalNotifyGroupMissing(t *testing.T) {
 	if got := s.notifyOnSignal(context.Background(), "test", "hallo"); got != 0 {
 		t.Errorf("sent to a group the account isn't in (%d)", got)
 	}
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	if !strings.Contains(page, `E-SIGNAL-NOGROUP the linked Signal account is not in a group called &#34;Kalendar&#34;`) {
 		t.Errorf("page doesn't show the missing group:\n%s", page)
 	}
 	s.msg.notifyGroup = "Familie"
 	f.groups = append(f.groups, map[string]any{"id": "Zm9yZWlnbg==", "name": "Familie", "isMember": true})
 	s.notifyOnSignal(context.Background(), "test", "hallo")
-	if page := do(t, ts, "alice", "GET", "/~/", "").body; !strings.Contains(page, "E-SIGNAL-GROUP-AMBIGUOUS") {
+	if page := do(t, ts, "alice", "GET", "/", "").body; !strings.Contains(page, "E-SIGNAL-GROUP-AMBIGUOUS") {
 		t.Errorf("page doesn't show the second group of the same name:\n%s", page)
 	}
 	f.expectNothing(t)
 	s.msg.signalSocket = filepath.Join(t.TempDir(), "gone.sock")
 	s.notifyOnSignal(context.Background(), "test", "hallo")
-	if page := do(t, ts, "alice", "GET", "/~/", "").body; !strings.Contains(page, "E-SIGNAL-SEND-CONNECT signal-cli is not reachable") {
+	if page := do(t, ts, "alice", "GET", "/", "").body; !strings.Contains(page, "E-SIGNAL-SEND-CONNECT signal-cli is not reachable") {
 		t.Errorf("page doesn't show the unreachable daemon:\n%s", page)
 	}
 }

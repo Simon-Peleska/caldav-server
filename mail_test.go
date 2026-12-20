@@ -176,7 +176,7 @@ Nur am Freitag: alles billiger.
 		}
 	}
 
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	if strings.Contains(page, "Email:") {
 		t.Errorf("page shows the status of a healthy email connection:\n%s", page)
 	}
@@ -310,7 +310,7 @@ Zahnarzt Montag 9 Uhr
 			t.Errorf("%q stored in chat %q, want %q (all: %v)", text, got[text], chat, got)
 		}
 	}
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	if !strings.Contains(page, "Email: connected since") || !strings.Contains(page, "E-MAIL-PARSE") {
 		t.Errorf("page doesn't show the parse error:\n%s", page)
 	}
@@ -383,7 +383,7 @@ func TestMailWithoutSentStillReadsInbox(t *testing.T) {
 	if got := storedMail(t, s); got["Yoga Dienstag 18 Uhr"] == "" {
 		t.Errorf("stored %v, want the inbox mail", got)
 	}
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	if !strings.Contains(page, "E-MAIL-SELECT") {
 		t.Errorf("page doesn't show the missing Sent folder:\n%s", page)
 	}
@@ -429,12 +429,12 @@ func TestMailCatchUpReadsTheLastDays(t *testing.T) {
 		t.Errorf("thread stored in the order %q, want the reply from Sent after the mail it answers", order)
 	}
 	for _, days := range []string{"", "0", "93", "x"} {
-		r := do(t, ts, "alice", "POST", "/~/api/mail/catch-up?days="+days, "")
+		r := do(t, ts, "alice", "POST", "/api/mail/catch-up?days="+days, "")
 		if r.status != 400 || !strings.Contains(r.body, "E-MAIL-CATCHUP-DAYS") {
 			t.Errorf("days=%q: %d %s", days, r.status, r.body)
 		}
 	}
-	if r := do(t, ts, "bob", "POST", "/~/api/mail/catch-up?days=14", ""); r.status != 404 || !strings.Contains(r.body, "E-MAIL-CATCHUP-OFF") {
+	if r := do(t, ts, "bob", "POST", "/api/mail/catch-up?days=14", ""); r.status != 404 || !strings.Contains(r.body, "E-MAIL-CATCHUP-OFF") {
 		t.Errorf("another user: %d %s", r.status, r.body)
 	}
 }
@@ -472,12 +472,12 @@ func TestMailCatchUpThroughTheAPI(t *testing.T) {
 	deliver(t, user, "INBOX", "\nMessage-ID: <old@example.com>\nFrom: a@example.com\nSubject: x\nDate: "+time.Now().AddDate(0, 0, -5).Format(time.RFC1123Z)+"\n\nLesung Samstag\n")
 
 	s.msg.mailCatchingUp.Store(true)
-	if r := do(t, ts, "alice", "POST", "/~/api/mail/catch-up?days=14", ""); r.status != 409 || !strings.Contains(r.body, "E-MAIL-CATCHUP-RUNNING") {
+	if r := do(t, ts, "alice", "POST", "/api/mail/catch-up?days=14", ""); r.status != 409 || !strings.Contains(r.body, "E-MAIL-CATCHUP-RUNNING") {
 		t.Errorf("while one runs: %d %s", r.status, r.body)
 	}
 	s.msg.mailCatchingUp.Store(false)
 
-	if r := do(t, ts, "alice", "POST", "/~/api/mail/catch-up?days=92", ""); r.status != 202 {
+	if r := do(t, ts, "alice", "POST", "/api/mail/catch-up?days=92", ""); r.status != 202 {
 		t.Fatalf("catch-up: %d %s", r.status, r.body)
 	}
 	for deadline := time.Now().Add(5 * time.Second); s.msg.mailCatchingUp.Load(); time.Sleep(5 * time.Millisecond) {
@@ -488,7 +488,7 @@ func TestMailCatchUpThroughTheAPI(t *testing.T) {
 	if got := storedMail(t, s); got["Lesung Samstag"] == "" {
 		t.Errorf("stored %v, want the inbox mail even without a Sent folder", got)
 	}
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	if !strings.Contains(page, "E-MAIL-CATCHUP-SELECT catch-up: opening Sent") {
 		t.Errorf("page doesn't show the missing Sent folder:\n%s", page)
 	}
@@ -503,7 +503,7 @@ func TestMailWrongPasswordIsShown(t *testing.T) {
 		t.Fatalf("got %s %v, want E-MAIL-LOGIN", code, err)
 	}
 	s.msg.mail.failed(code, err)
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	if !strings.Contains(page, "Email: not connected since") || !strings.Contains(page, "E-MAIL-LOGIN logging in to") {
 		t.Errorf("page doesn't show the login error:\n%s", page)
 	}

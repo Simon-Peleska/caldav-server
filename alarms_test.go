@@ -13,28 +13,28 @@ import (
 
 func TestHomeScreenApp(t *testing.T) {
 	ts := newTestServer(t, t.TempDir())
-	resp, body := uiDo(t, ts, "alice", "GET", "/~/", nil)
+	resp, body := uiDo(t, ts, "alice", "GET", "/", nil)
 	expectUIStatus(t, "page", resp, body, http.StatusOK)
-	for _, want := range []string{`<link rel="manifest" href="/~/manifest.webmanifest" crossorigin="use-credentials">`, `<link rel="apple-touch-icon"`} {
+	for _, want := range []string{`<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">`, `<link rel="apple-touch-icon"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("page lacks %q", want)
 		}
 	}
 
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/manifest.webmanifest", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/manifest.webmanifest", nil)
 	expectUIStatus(t, "manifest", resp, body, http.StatusOK)
 	var manifest struct{ Display, Scope, StartURL string }
-	if err := json.Unmarshal([]byte(body), &manifest); err != nil || manifest.Display != "standalone" || manifest.Scope != "/~/" {
+	if err := json.Unmarshal([]byte(body), &manifest); err != nil || manifest.Display != "standalone" || manifest.Scope != "/" {
 		t.Fatalf("manifest %+v, %v", manifest, err)
 	}
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/icon.png", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/icon.png", nil)
 	expectUIStatus(t, "icon", resp, body, http.StatusOK)
 	if img, err := png.Decode(strings.NewReader(body)); err != nil || img.Bounds().Dx() != 512 {
 		t.Fatalf("icon is not a 512px PNG: %v", err)
 	}
-	for _, gone := range []string{"/~/sw.js", "/~/push/devices"} {
+	for _, gone := range []string{"/sw.js", "/push/devices"} {
 		resp, body = uiDo(t, ts, "alice", "GET", gone, nil)
-		expectUIStatus(t, gone, resp, body, http.StatusNotFound)
+		expectUIStatus(t, gone, resp, body, http.StatusForbidden)
 	}
 }
 

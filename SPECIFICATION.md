@@ -12,7 +12,7 @@ It has two parts:
 ## Built
 
 - CalDAV server with a default calendar per user, behind a reverse proxy that authenticates (`X-Remote-User`).
-- Web UI under `/~/` that lists, adds, edits and deletes events, with day, week, month and list views; it opens on the day on phones and on the week elsewhere.
+- Web UI at the root of its own host name (CalDAV clients use another) that lists, adds, edits and deletes events, with day, week, month and list views; it opens on the day on phones and on the week elsewhere.
 - A sidebar on the left, closed by default, shows a scrolling column of small months (with week numbers) that goes on in both directions. Picking a day opens the current view on that day; today and the days the view shows are marked. Scrolling always stops on a month heading, and a click outside the sidebar closes it. On a computer it stays open across page loads until closed; on a phone it covers the page and closes again.
 - Double-clicking a free spot in the day or week grid opens the add dialog starting at that half hour (one hour long); double-clicking the all-day row or a month cell opens it as an all-day event on that day.
 - Clicking or tapping an event opens a dialog to edit or delete it. The dialog has title, location, an all-day checkbox, start and end (an end date for multi-day events) and a repeat: daily, weekly (on chosen weekdays), monthly or yearly, every N, ending never, on a date or after N times. Edits change the whole series and keep everything the dialog doesn't show (alarms, notes, attendees, custom repeat rules).
@@ -30,7 +30,7 @@ Appointments and tasks hidden in Signal and WhatsApp chats and in email become c
   - All chats, group chats included.
   - Messages the user sends count too ("ok, Thursday 3pm" is often the user's own reply): from the phone, and for email the Sent folder.
   - Email: Inbox and Sent; each email thread is one chat. From newsletters and shop mail (with `List-Unsubscribe`) only what the user bought, booked or signed up for is suggested, not ads. Quoted earlier messages are cut off, attachments aren't read.
-  - Only messages from the moment of linking on are seen. Signal misses those that arrive while the server is down (restarts take seconds); email catches up on the last 50 per folder. Older email can be read once on request (`POST /~/api/mail/catch-up?days=14`), to start with what came before email was set up; earlier Signal messages can't, since Signal doesn't give a linked device its history.
+  - Only messages from the moment of linking on are seen. Signal misses those that arrive while the server is down (restarts take seconds); email catches up on the last 50 per folder. Older email can be read once on request (`POST /api/mail/catch-up?days=14`), to start with what came before email was set up; earlier Signal messages can't, since Signal doesn't give a linked device its history.
   - Signal can share its link with other tools on the same machine (the server's daily-check sends its reports through it).
 - **Suggestions:** a chat is looked at once it has been quiet for about 2 minutes. An AI model reads its recent messages and suggests appointments and tasks, each with the message it came from.
   - Suggestions are **not in any calendar** until approved.

@@ -56,7 +56,7 @@ func (s *server) uiEventForm(w http.ResponseWriter, r *http.Request, user string
 		} else if t, err := time.Parse("2006-01-02", at); err == nil {
 			day, f.AllDay = t, true
 		}
-		f.Heading, f.SaveURL, f.Date = "New event", view.link("/~/events", url.Values{}), day.Format("2006-01-02")
+		f.Heading, f.SaveURL, f.Date = "New event", view.link("/events", url.Values{}), day.Format("2006-01-02")
 		f.Weekdays = weekdayBoxes(day, "")
 		render(w, "eventform", f)
 		return
@@ -82,7 +82,7 @@ func (s *server) uiEventForm(w http.ResponseWriter, r *http.Request, user string
 	}
 
 	f.Heading, f.ETag = "Edit event", res.obj.etag
-	f.SaveURL = view.link("/~/events", url.Values{"name": {name}})
+	f.SaveURL = view.link("/events", url.Values{"name": {name}})
 	f.DeleteURL = f.SaveURL
 	f.Summary, f.Location, f.AllDay, f.Series = ev.summary, ev.location, ev.allDay, ev.repeats
 	start, end := ev.start, ev.ends().In(ev.start.Location())

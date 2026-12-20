@@ -1023,7 +1023,7 @@ func (s *server) loadSuggestionsView(ctx context.Context, user string, now time.
 	if err != nil {
 		return v, err
 	}
-	v.PollURL = "/~/suggestions?v=" + version
+	v.PollURL = "/suggestions?v=" + version
 	for _, st := range s.msg.statuses() {
 		text, down := st.line()
 		if text == "" {
@@ -1297,7 +1297,7 @@ func (s *server) renderAfterDecision(w http.ResponseWriter, ctx context.Context,
 var _ = template.Must(uiTemplates.Parse(`
 {{define "suggestions"}}{{if .Enabled}}<section id="suggestions" class="suggestions" hx-get="{{.PollURL}}" hx-trigger="every 30s" hx-swap="outerHTML"{{if .OOB}} hx-swap-oob="true"{{end}}>
 {{if .Items}}<h2>Suggested from your messages</h2>
-{{range .Items}}<form class="suggestion card" autocomplete="off" hx-post="/~/suggestions/approve" hx-target="#suggestions" hx-swap="outerHTML">
+{{range .Items}}<form class="suggestion card" autocomplete="off" hx-post="/suggestions/approve" hx-target="#suggestions" hx-swap="outerHTML">
 <input type="hidden" name="uid" value="{{.UID}}">
 <p class="context">{{if .Update}}<strong>Change:</strong> {{end}}{{.Context}}{{if .Quote}} — “{{.Quote}}”{{end}}</p>
 {{if .Note}}<p class="hint">{{.Note}}</p>{{end}}
@@ -1307,7 +1307,7 @@ var _ = template.Must(uiTemplates.Parse(`
 <label>Start<input name="start" type="time" value="{{.Start}}"></label>
 <label>End<input name="end" type="time" value="{{.End}}"></label>
 </div>
-<div class="actions"><button type="button" class="secondary" hx-post="/~/suggestions/reject?uid={{.UID}}" hx-target="#suggestions" hx-swap="outerHTML">Reject</button><button class="primary">Approve</button></div>
+<div class="actions"><button type="button" class="secondary" hx-post="/suggestions/reject?uid={{.UID}}" hx-target="#suggestions" hx-swap="outerHTML">Reject</button><button class="primary">Approve</button></div>
 </form>{{end}}{{end}}
 {{range .Errors}}<p class="msg-error">{{.}}</p>{{end}}
 {{range .Sources}}<p class="msg-status{{if .Down}} msg-error{{end}}">{{.Text}}</p>{{end}}

@@ -1,7 +1,8 @@
 package main
 
-// The web UI: server-rendered pages under /~/ ('~' cannot start a user name,
-// so these paths never collide with CalDAV ones), made interactive with htmx.
+// The web UI: server-rendered pages at the root, next to CalDAV's /<user>/
+// paths (its first path segments, uiRoots, can't be user names), made
+// interactive with htmx.
 // The event list polls with the calendar's ctag and gets 204 (no swap) while
 // nothing changed, so edits made from phones show up without websockets.
 
@@ -27,7 +28,11 @@ import (
 //go:embed htmx-4.0.1.min.js
 var htmxJS []byte
 
-const htmxPath = "/~/htmx-4.0.1.min.js"
+const htmxPath = "/htmx-4.0.1.min.js"
+
+// The first path segments of the UI's URLs; GET / is the UI's page too.
+var uiRoots = map[string]bool{"events": true, "event": true, "months": true, "suggestions": true, "api": true,
+	"manifest.webmanifest": true, "icon.png": true, strings.TrimPrefix(htmxPath, "/"): true}
 
 // Basic-auth credentials are sent along with cross-site requests too, so UI
 // writes must come from our own pages.
@@ -44,7 +49,7 @@ func (s *server) ui(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	if err := crossOrigin.Check(r); err != nil {
-		if strings.HasPrefix(r.URL.Path, "/~/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
 			apiError(w, http.StatusForbidden, "E-UI-CROSS-ORIGIN", err)
 		} else {
 			uiError(w, http.StatusForbidden, "E-UI-CROSS-ORIGIN", err)
@@ -56,47 +61,47 @@ func (s *server) ui(w http.ResponseWriter, r *http.Request, user string) {
 	// page picks its view by device; the section's requests always name it, but
 	// a page loaded before views existed polls without and expects the list.
 	fallback := "list"
-	if r.URL.Path == "/~/" {
+	if r.URL.Path == "/" {
 		fallback = defaultMode(r)
 	}
 	view := viewOf(r.URL.Query(), fallback)
 
 	switch r.Method + " " + r.URL.Path {
-	case "GET /~/":
+	case "GET /":
 		log.Printf("ui %s: page %s %s", user, view.Mode, view.Date.Format("2006-01-02"))
 		s.uiPage(w, r, user, view)
-	case "GET /~/events":
+	case "GET /events":
 		s.uiPoll(w, r, user, view)
-	case "GET /~/months":
+	case "GET /months":
 		log.Printf("ui %s: months from %s", user, r.URL.Query().Get("from"))
 		s.uiMonths(w, r, view)
-	case "GET /~/event":
+	case "GET /event":
 		log.Printf("ui %s: open event %q at %q", user, r.URL.Query().Get("name"), r.URL.Query().Get("at"))
 		s.uiEventForm(w, r, user, view)
-	case "POST /~/events":
+	case "POST /events":
 		log.Printf("ui %s: add event", user)
 		s.uiAddEvent(w, r, user, view)
-	case "PUT /~/events":
+	case "PUT /events":
 		log.Printf("ui %s: edit event %s", user, r.URL.Query().Get("name"))
 		s.uiEditEvent(w, r, user, view)
-	case "DELETE /~/events":
+	case "DELETE /events":
 		log.Printf("ui %s: delete event %s", user, r.FormValue("name"))
 		s.uiDeleteEvent(w, r, user, view)
-	case "GET /~/suggestions":
+	case "GET /suggestions":
 		s.uiSuggestionsPoll(w, r, user)
-	case "POST /~/suggestions/approve":
+	case "POST /suggestions/approve":
 		log.Printf("ui %s: approve suggestion %s", user, r.FormValue("uid"))
 		s.uiApprove(w, r, user)
-	case "POST /~/suggestions/reject":
+	case "POST /suggestions/reject":
 		log.Printf("ui %s: reject suggestion %s", user, r.FormValue("uid"))
 		s.uiReject(w, r, user)
-	case "GET /~/manifest.webmanifest":
+	case "GET /manifest.webmanifest":
 		serveStatic(w, "application/manifest+json", "no-cache", []byte(manifestJSON))
-	case "GET /~/icon.png":
+	case "GET /icon.png":
 		serveStatic(w, "image/png", "public, max-age=86400", iconPNG)
-	case "POST /~/api/signal":
+	case "POST /api/signal":
 		s.apiSignal(w, r, user)
-	case "POST /~/api/mail/catch-up":
+	case "POST /api/mail/catch-up":
 		s.apiMailCatchUp(w, r, user)
 	default:
 		http.NotFound(w, r)
@@ -228,7 +233,7 @@ type eventsView struct {
 // CalDAV a moment ago) is just an empty list.
 func (s *server) loadEvents(ctx context.Context, user string, view uiView) (eventsView, error) {
 	now := time.Now()
-	v := eventsView{URL: view.link("/~/events", url.Values{}), NewURL: view.link("/~/event", url.Values{}), Past: view.Past, Mode: view.Mode,
+	v := eventsView{URL: view.link("/events", url.Values{}), NewURL: view.link("/event", url.Values{}), Past: view.Past, Mode: view.Mode,
 		DayURL: pageURL("day", view.Date), WeekURL: pageURL("week", view.Date), MonthURL: pageURL("month", view.Date),
 		ListURL: pageURL("list", now), TodayURL: pageURL(view.Mode, now)}
 	if view.Mode != "list" {
@@ -242,7 +247,7 @@ func (s *server) loadEvents(ctx context.Context, user string, view uiView) (even
 	if err != nil {
 		return v, err
 	}
-	v.PollURL = view.link("/~/events", url.Values{"ctag": {strconv.FormatInt(res.ctag, 10)}})
+	v.PollURL = view.link("/events", url.Values{"ctag": {strconv.FormatInt(res.ctag, 10)}})
 	var objs []resource
 	if found {
 		if objs, err = s.children(ctx, res, true); err != nil {
@@ -282,7 +287,7 @@ func (s *server) loadEvents(ctx context.Context, user string, view uiView) (even
 		}
 		rows = append(rows, eventRow{group: group, start: ev.start, day: ev.start.Format("2006-01-02"),
 			Time: clock, Detail: detail, Summary: summary, Past: isPast,
-			EditURL: view.link("/~/event", url.Values{"name": {o.segs[2]}})})
+			EditURL: view.link("/event", url.Values{"name": {o.segs[2]}})})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
@@ -720,8 +725,8 @@ var uiTemplates = template.Must(template.New("").Parse(`
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Calendar</title>
-<link rel="manifest" href="/~/manifest.webmanifest" crossorigin="use-credentials">
-<link rel="apple-touch-icon" href="/~/icon.png">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Calendar">
@@ -1045,7 +1050,7 @@ nav.views h2 { font-size: 1.1rem; margin: 0; }
 <h2>{{.Label}}{{if .Date}} <span>{{.Date}}</span>{{end}}</h2>
 <ul>{{range .Rows}}<li class="event{{if .Past}} past{{end}}" hx-get="{{.EditURL}}" hx-target="#event-body" hx-swap="innerHTML" hx-trigger="click, keyup[key=='Enter']" tabindex="0"><span class="time">{{.Time}}</span><div class="body"><div class="summary">{{.Summary}}</div>{{if .Detail}}<div class="detail">{{.Detail}}</div>{{end}}</div></li>{{end}}</ul>
 </div>{{end}}</div>{{if not .Days}}<p class="empty">{{if .Past}}No events yet.{{else}}Nothing coming up.{{end}}</p>{{end}}
-<div class="footer"><span>{{if .Hidden}}{{.Hidden}} past events hidden{{end}}</span><a href="/~/?view=list{{if not .Past}}&past=1{{end}}">{{if .Past}}Hide past events{{else}}Show past events{{end}}</a></div>
+<div class="footer"><span>{{if .Hidden}}{{.Hidden}} past events hidden{{end}}</span><a href="/?view=list{{if not .Past}}&past=1{{end}}">{{if .Past}}Hide past events{{else}}Show past events{{end}}</a></div>
 {{end}}</section>{{end}}
 
 {{define "week"}}<div class="grid-scroll"><div class="week" style="--days:{{len .Days}}">

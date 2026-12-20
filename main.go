@@ -198,13 +198,23 @@ func resolve(user string, segs []string) (resource, bool) {
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	user := r.Header.Get("X-Remote-User")
-	if !validName.MatchString(user) {
+	if !validName.MatchString(user) || uiRoots[user] {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	isUI := strings.HasPrefix(r.URL.Path, "/~/")
+	// The web UI used to live under /~/; installed home-screen apps still start there.
+	if r.URL.Path == "/~" || strings.HasPrefix(r.URL.Path, "/~/") {
+		to := "/" + strings.TrimLeft(strings.TrimPrefix(r.URL.Path, "/~"), `/\`) // "//host" would leave the site
+		if r.URL.RawQuery != "" {
+			to += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, to, http.StatusPermanentRedirect)
+		return
+	}
+	first, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	isUI := uiRoots[first] || r.URL.Path == "/" && r.Method == http.MethodGet
 	if err := s.ensureDefaultCalendar(r.Context(), user); err != nil {
-		if strings.HasPrefix(r.URL.Path, "/~/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
 			apiError(w, http.StatusInternalServerError, "E-DB-HOME", err)
 		} else if isUI {
 			uiError(w, http.StatusInternalServerError, "E-DB-HOME", err)
@@ -217,8 +227,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.ui(w, r, user)
 		return
 	}
-	if (r.URL.Path == "/" || r.URL.Path == "/~" || r.URL.Path == "/"+user+"/") && r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
-		http.Redirect(w, r, "/~/", http.StatusSeeOther)
+	if r.URL.Path == "/"+user+"/" && r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	segs := strings.FieldsFunc(r.URL.Path, func(c rune) bool { return c == '/' })

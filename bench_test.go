@@ -66,14 +66,14 @@ func BenchmarkHotPaths(b *testing.B) {
 	})
 	b.Run("ui-page", func(b *testing.B) {
 		for b.Loop() {
-			if code := call("GET", "/~/", ""); code != http.StatusOK {
+			if code := call("GET", "/", ""); code != http.StatusOK {
 				b.Fatalf("status %d", code)
 			}
 		}
 	})
 	b.Run("ui-month-page", func(b *testing.B) {
 		for b.Loop() {
-			if code := call("GET", "/~/?view=month&date=2026-12-01", ""); code != http.StatusOK {
+			if code := call("GET", "/?view=month&date=2026-12-01", ""); code != http.StatusOK {
 				b.Fatalf("status %d", code)
 			}
 		}
@@ -84,7 +84,7 @@ func BenchmarkHotPaths(b *testing.B) {
 			b.Fatal(err)
 		}
 		for b.Loop() {
-			if code := call("GET", fmt.Sprintf("/~/events?ctag=%d", ctag), ""); code != http.StatusNoContent {
+			if code := call("GET", fmt.Sprintf("/events?ctag=%d", ctag), ""); code != http.StatusNoContent {
 				b.Fatalf("status %d", code)
 			}
 		}

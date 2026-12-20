@@ -51,21 +51,32 @@ func TestUIPageShowsCalDAVEvents(t *testing.T) {
 	ts := newTestServer(t, t.TempDir())
 	expectStatus(t, "put", do(t, ts, "alice", "PUT", "/alice/calendar/a.ics", event("a")), http.StatusCreated)
 
-	resp, body := uiDo(t, ts, "alice", "GET", "/", nil, "Accept", "text/html")
-	expectUIStatus(t, "browser root", resp, body, http.StatusSeeOther)
-	if resp.Header.Get("Location") != "/~/" {
-		t.Fatalf("root redirects to %q", resp.Header.Get("Location"))
+	resp, body := uiDo(t, ts, "alice", "GET", "/alice/", nil, "Accept", "text/html")
+	expectUIStatus(t, "browser /alice/", resp, body, http.StatusSeeOther)
+	if resp.Header.Get("Location") != "/" {
+		t.Fatalf("/alice/ redirects to %q", resp.Header.Get("Location"))
 	}
-
-	for _, path := range []string{"/alice/", "/~"} {
-		resp, body = uiDo(t, ts, "alice", "GET", path, nil, "Accept", "text/html")
-		expectUIStatus(t, "browser "+path, resp, body, http.StatusSeeOther)
-		if resp.Header.Get("Location") != "/~/" {
-			t.Fatalf("%s redirects to %q", path, resp.Header.Get("Location"))
+	// Where the UI used to be, for installed home-screen apps and bookmarks.
+	for path, to := range map[string]string{"/~": "/", "/~/": "/", "/~/?view=week&date=2030-01-15": "/?view=week&date=2030-01-15", "/~/api/signal": "/api/signal", "/~//evil.com": "/evil.com", "/~/%2Fevil.com": "/evil.com", `/~/\evil.com`: "/evil.com"} {
+		resp, body = uiDo(t, ts, "alice", "GET", path, nil)
+		expectUIStatus(t, "old "+path, resp, body, http.StatusPermanentRedirect)
+		if resp.Header.Get("Location") != to {
+			t.Fatalf("%s redirects to %q, want %q", path, resp.Header.Get("Location"), to)
 		}
 	}
+	// Calendar apps still find the server at the root.
+	if got := do(t, ts, "alice", "PROPFIND", "/", "", "Depth", "0"); got.status != http.StatusMultiStatus || !strings.Contains(got.body, "current-user-principal") {
+		t.Fatalf("PROPFIND /: %d %s", got.status, got.body)
+	}
+	if resp, _ := uiDo(t, ts, "alice", "OPTIONS", "/", nil); resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("DAV"), "calendar-access") {
+		t.Fatalf("OPTIONS /: %d %q", resp.StatusCode, resp.Header.Get("DAV"))
+	}
+	// A user can't be named like a UI path.
+	if got := do(t, ts, "events", "PROPFIND", "/events/", ""); got.status != http.StatusUnauthorized {
+		t.Fatalf("user events: %d", got.status)
+	}
 
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/?view=list", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/?view=list", nil)
 	expectUIStatus(t, "page", resp, body, http.StatusOK)
 	if resp.Header.Get("Content-Security-Policy") != "frame-ancestors 'none'" {
 		t.Fatal("page may be framed")
@@ -73,17 +84,17 @@ func TestUIPageShowsCalDAVEvents(t *testing.T) {
 	if !strings.Contains(body, "&lt;a&gt; &amp; co") {
 		t.Fatalf("page lacks the escaped summary:\n%s", body)
 	}
-	if !strings.Contains(body, `<script src="/~/htmx-4.0.1.min.js">`) {
+	if !strings.Contains(body, `<script src="/htmx-4.0.1.min.js">`) {
 		t.Fatalf("page lacks htmx:\n%s", body)
 	}
 
-	resp, body = uiDo(t, ts, "alice", "GET", "/~/htmx-4.0.1.min.js", nil)
+	resp, body = uiDo(t, ts, "alice", "GET", "/htmx-4.0.1.min.js", nil)
 	expectUIStatus(t, "htmx", resp, body, http.StatusOK)
 	if !strings.Contains(body, `version="4.0.1"`) {
 		t.Fatal("served htmx is not 4.0.1")
 	}
 
-	resp, body = uiDo(t, ts, "bob", "GET", "/~/?view=list", nil)
+	resp, body = uiDo(t, ts, "bob", "GET", "/?view=list", nil)
 	expectUIStatus(t, "other user's page", resp, body, http.StatusOK)
 	if strings.Contains(body, "&lt;a&gt;") {
 		t.Fatal("bob sees alice's event")
@@ -94,7 +105,7 @@ func TestUIAddAndDeleteEvent(t *testing.T) {
 	ts := newTestServer(t, t.TempDir())
 	before := ctag(t, ts, "alice", "calendar")
 
-	resp, body := uiDo(t, ts, "alice", "POST", "/~/events?view=list", url.Values{
+	resp, body := uiDo(t, ts, "alice", "POST", "/events?view=list", url.Values{
 		"summary": {"Dentist; bring card, please"}, "date": {"2099-03-04"}, "start": {"09:30"}, "end": {"10:15"}})
 	expectUIStatus(t, "add", resp, body, http.StatusOK)
 	if !strings.Contains(body, "Dentist; bring card, please") || !strings.Contains(body, "<h2>Wednesday <span>Wed 4 Mar 2099</span></h2>") ||
@@ -120,13 +131,13 @@ func TestUIAddAndDeleteEvent(t *testing.T) {
 		}
 	}
 
-	resp, body = uiDo(t, ts, "alice", "POST", "/~/events?view=list", url.Values{"summary": {"Holiday"}, "date": {"2099-05-01"}, "allday": {"on"}})
+	resp, body = uiDo(t, ts, "alice", "POST", "/events?view=list", url.Values{"summary": {"Holiday"}, "date": {"2099-05-01"}, "allday": {"on"}})
 	expectUIStatus(t, "add all-day", resp, body, http.StatusOK)
 	if !strings.Contains(body, "<h2>Friday <span>Fri 1 May 2099</span></h2>") || !strings.Contains(body, `<span class="time">All day</span>`) {
 		t.Fatalf("all-day event not listed:\n%s", body)
 	}
 
-	resp, body = uiDo(t, ts, "alice", "DELETE", "/~/events?view=list&name="+name[1], nil)
+	resp, body = uiDo(t, ts, "alice", "DELETE", "/events?view=list&name="+name[1], nil)
 	expectUIStatus(t, "delete", resp, body, http.StatusOK)
 	if strings.Contains(body, "Dentist") || !strings.Contains(body, "Holiday") {
 		t.Fatalf("wrong list after delete:\n%s", body)
@@ -156,14 +167,14 @@ func TestUIValidationErrors(t *testing.T) {
 		{url.Values{"summary": {"x"}, "date": {"2099-01-01"}, "allday": {"on"}, "freq": {"DAILY"}, "ends": {"count"}, "count": {"0"}}, "E-UI-FORM-COUNT"},
 	}
 	for _, c := range cases {
-		resp, body := uiDo(t, ts, "alice", "POST", "/~/events?view=list", c.form)
+		resp, body := uiDo(t, ts, "alice", "POST", "/events?view=list", c.form)
 		expectUIStatus(t, c.code, resp, body, http.StatusUnprocessableEntity)
 		if !strings.Contains(body, c.code) || resp.Header.Get("HX-Retarget") != "#error" {
 			t.Fatalf("%s: body %q, retarget %q", c.code, body, resp.Header.Get("HX-Retarget"))
 		}
 	}
 
-	for _, path := range []string{"/~/events?view=list&name=../x.ics", "/~/events?view=list&name=no-suffix"} {
+	for _, path := range []string{"/events?view=list&name=../x.ics", "/events?view=list&name=no-suffix"} {
 		resp, body := uiDo(t, ts, "alice", "DELETE", path, nil)
 		expectUIStatus(t, path, resp, body, http.StatusBadRequest)
 		if !strings.Contains(body, "E-UI-BAD-EVENT") {
@@ -171,7 +182,7 @@ func TestUIValidationErrors(t *testing.T) {
 		}
 	}
 
-	resp, body := uiDo(t, ts, "alice", "POST", "/~/events?view=list", url.Values{"summary": {"x"}, "date": {"2099-01-01"}},
+	resp, body := uiDo(t, ts, "alice", "POST", "/events?view=list", url.Values{"summary": {"x"}, "date": {"2099-01-01"}},
 		"Sec-Fetch-Site", "cross-site")
 	expectUIStatus(t, "cross-site", resp, body, http.StatusForbidden)
 	if !strings.Contains(body, "E-UI-CROSS-ORIGIN") {
@@ -190,20 +201,20 @@ func TestUIPastEvents(t *testing.T) {
 		expectStatus(t, "put "+uid, do(t, ts, "alice", "PUT", "/alice/calendar/"+uid+".ics", ics), http.StatusCreated)
 	}
 
-	_, body := uiDo(t, ts, "alice", "GET", "/~/?view=list", nil)
+	_, body := uiDo(t, ts, "alice", "GET", "/?view=list", nil)
 	if strings.Contains(body, "old event") || !strings.Contains(body, "new event") || !strings.Contains(body, "1 past events hidden") ||
 		!strings.Contains(body, `<div class="summary">birthday event</div><div class="detail">since 1 Jan 1990</div>`) ||
 		strings.Index(body, "new event") > strings.Index(body, "birthday event") {
 		t.Fatalf("default page:\n%s", body)
 	}
-	_, body = uiDo(t, ts, "alice", "GET", "/~/?view=list&past=1", nil)
+	_, body = uiDo(t, ts, "alice", "GET", "/?view=list&past=1", nil)
 	if !strings.Contains(body, `<h2>Saturday <span>Sat 1 Jan 2000</span></h2>`) ||
 		!regexp.MustCompile(`<li class="event past" hx-get="[^"]*name=old.ics[^"]*"[^>]*><span class="time">10:00</span><div class="body"><div class="summary">old event</div>`).MatchString(body) ||
 		!strings.Contains(body, "new event") {
 		t.Fatalf("past page:\n%s", body)
 	}
 
-	resp, body := uiDo(t, ts, "alice", "DELETE", "/~/events?view=list&past=1&name=new.ics", nil)
+	resp, body := uiDo(t, ts, "alice", "DELETE", "/events?view=list&past=1&name=new.ics", nil)
 	expectUIStatus(t, "delete with past", resp, body, http.StatusOK)
 	if !strings.Contains(body, "old event") || strings.Contains(body, "new event") {
 		t.Fatalf("delete with past=1 lost the past view:\n%s", body)
@@ -213,14 +224,14 @@ func TestUIPastEvents(t *testing.T) {
 func TestUIUsersCannotTouchOthersEvents(t *testing.T) {
 	ts := newTestServer(t, t.TempDir())
 	expectStatus(t, "put", do(t, ts, "alice", "PUT", "/alice/calendar/a.ics", event("a")), http.StatusCreated)
-	resp, body := uiDo(t, ts, "bob", "DELETE", "/~/events?view=list&name=a.ics", nil)
+	resp, body := uiDo(t, ts, "bob", "DELETE", "/events?view=list&name=a.ics", nil)
 	expectUIStatus(t, "bob deletes", resp, body, http.StatusOK)
 	expectStatus(t, "alice's event survives", do(t, ts, "alice", "GET", "/alice/calendar/a.ics", ""), http.StatusOK)
 }
 
 func TestUIPollOnlyRendersChanges(t *testing.T) {
 	ts := newTestServer(t, t.TempDir())
-	_, page := uiDo(t, ts, "alice", "GET", "/~/?view=list", nil)
+	_, page := uiDo(t, ts, "alice", "GET", "/?view=list", nil)
 	poll := pollRe.FindStringSubmatch(page)
 	if poll == nil {
 		t.Fatalf("no poll url in:\n%s", page)
@@ -254,7 +265,7 @@ func TestUIGroupsEventsByDay(t *testing.T) {
 		ics := "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:" + uid + "\r\nSUMMARY:" + uid + "\r\n" + props + "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 		expectStatus(t, "put "+uid, do(t, ts, "alice", "PUT", "/alice/calendar/"+uid+".ics", ics), http.StatusCreated)
 	}
-	_, body := uiDo(t, ts, "alice", "GET", "/~/?view=list", nil)
+	_, body := uiDo(t, ts, "alice", "GET", "/?view=list", nil)
 	order := []string{"Wednesday <span>Wed 4 Mar 2099", "utc-evening", "Thursday <span>Thu 5 Mar 2099", "berlin-night", "berlin-morning",
 		"Monday <span>Mon 1 Jun 2099", "future-series", "repeats", "<h2>Repeating", "old-series", "<h2>No date", "undated"}
 	at := 0

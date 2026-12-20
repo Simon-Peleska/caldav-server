@@ -324,7 +324,7 @@ func TestWorkMailFailureIsShownAndRetried(t *testing.T) {
 	if line, down := s.msg.work.line(); !down || !strings.Contains(line, "E-WORK-SMTP-LOGIN") {
 		t.Fatalf("status %q", line)
 	}
-	page := do(t, ts, "alice", "GET", "/~/", "")
+	page := do(t, ts, "alice", "GET", "/", "")
 	if !strings.Contains(page.body, "E-WORK-SMTP-LOGIN") {
 		t.Fatal("the page doesn't show the error")
 	}
@@ -423,7 +423,7 @@ func TestKernzeitSuggestionsSaySo(t *testing.T) {
 	store(t, s, "anna", "1", "Anna", "Elternsprechtag um 11 und Kino um 20?", false)
 	s.processChats(context.Background(), time.Now().Add(msgQuiet+time.Second))
 
-	page := do(t, ts, "alice", "GET", "/~/", "").body
+	page := do(t, ts, "alice", "GET", "/", "").body
 	noted := map[string]bool{}
 	for _, form := range strings.Split(page, `<form class="suggestion`)[1:] {
 		for _, title := range []string{"Elternsprechtag", "Kino"} {
