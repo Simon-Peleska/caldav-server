@@ -7,7 +7,7 @@ A calendar that tells its user, at any moment, the **one thing to do right now**
 It has two parts:
 
 - **Calendar:** CalDAV for calendar apps, plus a web UI. Built.
-- **Coach:** the planning layer, which is planned. It turns the calendar into a live plan, mostly driven by Claude.
+- **Coach:** the planning layer, which is being built (signals and leaving work so far). It turns the calendar into a live plan, driven by signals from the iPhone.
 
 ## Built
 
@@ -16,6 +16,7 @@ It has two parts:
 - A sidebar on the left, closed by default, shows a scrolling column of small months (with week numbers) that goes on in both directions. Picking a day opens the current view on that day; today and the days the view shows are marked. Scrolling always stops on a month heading, and a click outside the sidebar closes it. On a computer it stays open across page loads until closed; on a phone it covers the page and closes again.
 - Double-clicking a free spot in the day or week grid opens the add dialog starting at that half hour (one hour long); double-clicking the all-day row or a month cell opens it as an all-day event on that day.
 - Clicking or tapping an event opens a dialog to edit or delete it. The dialog has title, location, an all-day checkbox, start and end (an end date for multi-day events) and a repeat: daily, weekly (on chosen weekdays), monthly or yearly, every N, ending never, on a date or after N times. Edits change the whole series and keep everything the dialog doesn't show (alarms, notes, attendees, custom repeat rules).
+- iOS automations report leaving and arriving at home and work. Leaving work makes that day's work entry end at the real leaving time (only that day, not the series) and says so in Signal. Days where one occurrence of a repeating event was changed or cancelled show the change in the grid.
 - Event alarms of the messages user are posted to the Signal notify group (see below); there is no other alarm channel.
 - **Work hours:** the user works Mon–Fri about 09:00–17:00; days off are Austrian public holidays, 24 December, and bridge days (the Monday before a Tuesday holiday, the Friday after a Thursday one). The Kernzeit, 10:00–14:00, the user has to be at work.
   - Every appointment that overlaps work hours is mailed to the work address as a calendar invitation with an `.ics` file, so colleagues see the user is away. Changes send an update, deletions a cancellation. The address is a secret (kept in Proton Pass, copied to the server once).
@@ -47,6 +48,8 @@ Appointments and tasks hidden in Signal and WhatsApp chats and in email become c
 
 ## Coach (planned)
 
+The plan runs itself from what actually happens. The iPhone reports events without the user doing anything; the server records them, fixes the calendar to match, and decides what comes next. The user is told what changed and why, and only has to act where no sensor can see what they did.
+
 ### The one rule
 
 - **One thing to do now:**
@@ -54,54 +57,48 @@ Appointments and tasks hidden in Signal and WhatsApp chats and in email become c
   - The "now" screen shows only that item, how long it has, and how to say it's done.
   - Everything else (the day's plan, the calendar) is one tap away, never in the way.
 
-### Planning from the actual moment
+### Signals drive the plan
 
-- **Plans start from real events, not the clock.**
-  - Waking up, leaving or arriving somewhere, and finishing a task each start or shift the plan.
-  - Example: waking at 07:40 instead of 07:00 moves the whole morning routine, not just its first item.
-- **Routines:** named, ordered lists of steps with typical durations. For example, the morning is make tea, breakfast, shower, get dressed, pack bag, leave. A signal (woke up) starts a routine, which is then laid out from that moment.
-- **Fixed appointments:**
-  - Work and doctor's appointments are hard constraints.
-  - Everything flexible is laid out around them.
-  - Each appointment with a location gets a "leave by" time: travel time + tolerance + a short "get ready to leave" step.
-- **Overflow:** when not everything fits, optional items are dropped or moved to later, lowest priority first. The leave-by time for a fixed appointment is protected above everything flexible.
-- **Context-aware decisions** are made at the moments they matter. Example, on leaving work:
-  - Is there time for 30 more minutes in the park, given the weather, whether the user was already there this morning, and the evening's appointments?
-  - How much time is left for everyday chores tonight (start the washer, hang up the laundry, hoover)?
-- **Long-running chores** are split into start and finish. "Start the washer" schedules "hang up laundry" for when the cycle ends.
+- **Plans start from real events, not the clock.** Waking up, leaving or arriving somewhere, and finishing a task each start or shift the plan. Waking at 07:40 instead of 07:00 moves the whole morning, not just its first item.
+- **Places:** home and work for now. Anywhere else depends on the user's mood, so it is offered, not planned.
+- **Leaving work:**
+  - The work entry's end is set to the real time (that is recording what happened, not moving an appointment).
+  - The AI looks at the evening (appointments, weather, daylight, when groceries were last bought, when the user was last outside) and recommends what to do now: groceries, the park, or straight home. The recommendation is a message with a one-line reason; the user is free to ignore it.
+- **Arriving home:** a block of house tasks is laid out, filled from open flexible tasks and due chores in the order they came in (became due), oldest first. Smarter priorities may come later. It is **at most one hour**, and shorter if the next fixed item (an evening appointment, dinner, bedtime) comes sooner. What doesn't fit moves to another day.
+- Leaving work earlier than planned is always fine; it is never treated as unfinished.
+- **Wake-up** starts the morning routine. **Routines** are named, ordered lists of steps with typical durations (make tea, breakfast, shower, get dressed, pack bag, leave).
+- **Automatic checks first:** every task start or finish a signal can show is taken from the signal: location, NFC tags at the place of a chore (washing machine, dishwasher), the alarm, the charger at night, a workout. Only what no signal can see (hoovering, calling someone) needs the user to confirm.
+- **Long-running chores** are split into start and finish. "Washer started" (an NFC tap) schedules "hang up laundry" for when the cycle ends.
+
+### What may move
+
+- **Flexible entries** (tasks, chores, and appointments marked flexible) are moved by the server on its own. The user is told afterwards, with the reason, and can undo.
+- **Fixed entries** (work, doctor's, anything involving other people, everything not marked flexible) are never moved without approval. The server suggests the move the same way it suggests entries from messages (👍 / 👎 in the Signal group, or Approve in the web UI).
+- **Overflow:** when not everything fits, the newest flexible items move to later first; optional ones are dropped. The leave-by time for a fixed appointment is protected above everything flexible.
+- Each appointment with a location gets a "leave by" time: travel time + tolerance + a short "get ready to leave" step.
+
+### Recurring chores
+
+- Chores repeat by interval, not at fixed times: "groceries every 4 days", "hoover weekly", "laundry every 3 days". Each is due a set time after it was last done, and becomes a flexible task the planner places (usually into the house block).
+- Doing a chore early or late moves its next due date, since the interval counts from when it was actually done.
 
 ### Done before next
 
-- A task stays current until the user confirms it: Done, Skip, or "more time".
-- **At its planned end:** the user is asked once whether it's done. If not, they're nudged again a few minutes later, and the rest of the plan shifts.
+- A task stays current until it is confirmed, by a signal or by the user: Done, Skip, or "more time".
+- **At its planned end:** if no signal confirmed it, the user is asked whether it's done.
+- **Pushiness:** inside the after-work chore hour the server may nudge as often as it takes. Outside it, never pushy: one message per item, no repeated nudges; an unconfirmed item simply moves on later, and the rest of the plan shifts.
 - **Leave-by at risk:** if an overrun threatens a leave-by time, the user is told plainly what gets dropped ("Skip breakfast at home, leave in 10 min").
-- **Signals count as confirmation:**
-  - Leaving home confirms "leave for work".
-  - Arriving at work ends the trip.
-- **Confirming is effortless:** one tap on the now screen, the iPhone Action Button, or "Hey Siri, done".
+- **Confirming is effortless:** one tap on the now screen, the iPhone Action Button, "Hey Siri, done", or a reply in the Signal group.
 - **Learned durations:** actual durations are recorded, and future estimates use them (leaning long rather than short).
 
-### Changing the plan by talking
+### Chat (later)
 
-- **Brain dump:** the user tells a Claude session anything, in any order, and the plan changes accordingly. Examples:
-  - "Dentist moved to Thursday 3 pm."
-  - "Too tired, skip hoovering."
-  - "I need to call mom this week."
-- **Shared email:** sharing an email with Claude adds the appointment in it, with time, place and travel.
-- **Explanations:** every change Claude makes is shown with a one-line reason, and can be undone.
-
-### Inputs (from the iPhone, without the user thinking about it)
-
-- **Wake-up:** the Sleep "wake up" / alarm-stopped automation.
-- **Locations:** arrive at / leave home, work, the park, and other saved places.
-- **Done:** Action Button or Siri shortcut.
-- **Messages:** brain dumps and shared emails go through the Claude app.
+- A chat with the server, through the Signal group, for anything: "too tired, skip hoovering", "dentist moved to Thursday 3 pm", "I need to call mom this week". Not specific to any one feature.
 
 ### Reliability
 
-- **No Claude in the hot path:** the "now" item, notifications and re-timing work even when Claude is slow, down, or out of quota.
-  - Claude improves the plan; it is not needed to follow it.
-  - When a Claude decision fails, a simple default applies, and the user is told (with an error code).
+- **The AI chooses, it doesn't compute.** The server works out what is possible (free time, opening hours, daylight, deadlines); the AI (Hetzner Inference, the same as for messages) only picks between those options and gives a reason. Its answer is checked before anything is written.
+- **No AI in the hot path:** the "now" item, notifications, signals and re-timing work when the AI is slow or down. When an AI decision fails, a simple default applies, and the user is told with an error code.
 - **No silent failures:**
-  - Every input, decision and notification is logged.
-  - Failures carry a stable code shown in the UI.
+  - Every signal, decision, change and notification is logged.
+  - Failures carry a stable code shown in the UI and in the message.

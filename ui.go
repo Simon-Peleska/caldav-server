@@ -94,6 +94,8 @@ func (s *server) ui(w http.ResponseWriter, r *http.Request, user string) {
 		serveStatic(w, "application/manifest+json", "no-cache", []byte(manifestJSON))
 	case "GET /~/icon.png":
 		serveStatic(w, "image/png", "public, max-age=86400", iconPNG)
+	case "POST /~/api/signal":
+		s.apiSignal(w, r, user)
 	case "POST /~/api/mail/catch-up":
 		s.apiMailCatchUp(w, r, user)
 	default:
@@ -446,22 +448,29 @@ type eventInfo struct {
 	repeats    bool
 	rrule      string
 	exdates    []time.Time
-	todo       bool      // a VTODO, not a VEVENT
-	flexible   bool      // a task the server placed (X-COACH-FLEXIBLE)
-	free       bool      // marked free (TRANSP:TRANSPARENT) or cancelled
+	todo       bool // a VTODO, not a VEVENT
+	flexible   bool // a task the server placed (X-COACH-FLEXIBLE)
+	free       bool // marked free (TRANSP:TRANSPARENT) or cancelled
+	cancelled  bool
 	triggers   []trigger // of the event's VALARMs
+	// A repeating event's changed occurrences: further VEVENTs with a
+	// RECURRENCE-ID, which says which occurrence each one replaces.
+	overrides    []eventInfo
+	recurrenceID time.Time
 }
 
 type trigger struct{ value, params string }
 
-// parseEvent reads the summary and times of the first VEVENT or VTODO. It is
-// only meant for display; anything it does not understand is left empty.
+// parseEvent reads the summary and times of the first VEVENT or VTODO, and of
+// the VEVENTs after it that change one of its occurrences. It is only meant
+// for display; anything it does not understand is left empty.
 func parseEvent(data []byte) eventInfo {
 	unfolded := strings.NewReplacer("\r\n ", "", "\r\n\t", "", "\n ", "", "\n\t", "").Replace(string(data))
-	var ev eventInfo
+	var ev, override eventInfo
 	var due eventInfo
-	var duration string
+	var duration, overrideDuration string
 	var components []string
+	seen := false // the first VEVENT or VTODO is over; later ones are overrides
 	for _, line := range strings.Split(unfolded, "\n") {
 		name, params, value, ok := splitProperty(strings.TrimRight(line, "\r"))
 		if !ok {
@@ -469,24 +478,48 @@ func parseEvent(data []byte) eventInfo {
 		}
 		if name == "BEGIN" {
 			components = append(components, strings.ToUpper(value))
-			ev.todo = ev.todo || strings.EqualFold(value, "VTODO")
+			ev.todo = ev.todo || !seen && strings.EqualFold(value, "VTODO")
 			continue
 		}
 		if name == "END" {
 			if len(components) > 0 {
 				current := components[len(components)-1]
 				components = components[:len(components)-1]
+				if (current == "VEVENT" || current == "VTODO") && seen && !override.recurrenceID.IsZero() && !override.start.IsZero() {
+					addDuration(&override, overrideDuration)
+					ev.overrides = append(ev.overrides, override)
+				}
 				if current == "VEVENT" || current == "VTODO" {
-					break
+					seen = true
+					override, overrideDuration = eventInfo{}, ""
 				}
 			}
 			continue
 		}
-		if name == "TRIGGER" && len(components) >= 2 && components[len(components)-1] == "VALARM" {
+		if name == "TRIGGER" && !seen && len(components) >= 2 && components[len(components)-1] == "VALARM" {
 			ev.triggers = append(ev.triggers, trigger{value, params})
 			continue
 		}
 		if len(components) == 0 || (components[len(components)-1] != "VEVENT" && components[len(components)-1] != "VTODO") {
+			continue
+		}
+		if seen {
+			switch name {
+			case "RECURRENCE-ID":
+				override.recurrenceID, _, _ = parseTime(value, params)
+			case "SUMMARY":
+				override.summary = unescapeText(value)
+			case "LOCATION":
+				override.location = unescapeText(value)
+			case "DTSTART":
+				override.start, override.allDay, override.zone = parseTime(value, params)
+			case "DTEND":
+				override.end, _, _ = parseTime(value, params)
+			case "DURATION":
+				overrideDuration = value
+			case "STATUS":
+				override.cancelled = strings.EqualFold(value, "CANCELLED")
+			}
 			continue
 		}
 		switch name {
@@ -516,24 +549,45 @@ func parseEvent(data []byte) eventInfo {
 		case "TRANSP":
 			ev.free = ev.free || strings.EqualFold(value, "TRANSPARENT")
 		case "STATUS":
-			ev.free = ev.free || strings.EqualFold(value, "CANCELLED")
+			ev.cancelled = strings.EqualFold(value, "CANCELLED")
+			ev.free = ev.free || ev.cancelled
 		}
 	}
-	if d, ok := parseDuration(duration); ok && d > 0 && ev.end.IsZero() && !ev.start.IsZero() {
-		// Days of a duration are calendar days, whatever DST does.
-		days, rest := int(d/(24*time.Hour)), d%(24*time.Hour)
-		if ev.allDay {
-			ev.end = ev.start.AddDate(0, 0, max(days, 1))
-		} else {
-			ev.end = ev.start.AddDate(0, 0, days).Add(rest)
-		}
-	}
+	addDuration(&ev, duration)
 	if ev.start.IsZero() && !due.start.IsZero() {
 		ev.start, ev.allDay, ev.zone = due.start, due.allDay, due.zone
 	} else if ev.end.IsZero() && !due.start.IsZero() {
 		ev.end = due.start
 	}
+	if !ev.repeats {
+		// Left behind when the series stopped repeating; they change nothing now.
+		ev.overrides = nil
+	}
+	for i := range ev.overrides {
+		o := &ev.overrides[i]
+		if o.summary == "" {
+			o.summary = ev.summary
+		}
+		if o.location == "" {
+			o.location = ev.location
+		}
+	}
 	return ev
+}
+
+// addDuration sets a missing end from DURATION.
+func addDuration(ev *eventInfo, duration string) {
+	d, ok := parseDuration(duration)
+	if !ok || d <= 0 || !ev.end.IsZero() || ev.start.IsZero() {
+		return
+	}
+	// Days of a duration are calendar days, whatever DST does.
+	days, rest := int(d/(24*time.Hour)), d%(24*time.Hour)
+	if ev.allDay {
+		ev.end = ev.start.AddDate(0, 0, max(days, 1))
+	} else {
+		ev.end = ev.start.AddDate(0, 0, days).Add(rest)
+	}
 }
 
 // splitProperty splits "NAME;PARAM=x:value", ignoring colons inside quoted

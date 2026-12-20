@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `POST /~/api/signal` for iOS Shortcuts automations (left/arrived, home/work). Leaving work sets that day's "Arbeit" to end at the leaving time, as a single changed occurrence of the series, and says so in the Signal group. Signals are stored; repeats within 10 minutes are ignored. Errors carry `E-COACH-…` codes.
+- The day, week and month grids show single changed or cancelled occurrences of a repeating event (RECURRENCE-ID) at their new time instead of the original one.
 - Sidebar with a mini calendar: ☰ opens a column of months (with week numbers) that loads more as you scroll either way. Clicking a day opens the current view there; today and the shown days are marked. Scrolling stops on a month heading, and days are separate circles. A click beside it closes it; the scrollbar is hidden. Closed by default; on a computer it remembers being open, on a phone it covers the page.
 - The web UI no longer lists healthy Signal and email connections; a line only appears while a source is down or has had an error since it last connected.
 - Phone layout: the header takes two rows (view tabs and "New event", then Today/‹/› and the title), the month fits the screen with titles only, the event dialog's and suggestions' date and time fields no longer overflow on iOS, and tapping a field no longer zooms the page. The dialog no longer focuses the title on touch screens, so the keyboard doesn't pop up and scroll the heading away.

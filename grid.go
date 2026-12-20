@@ -291,40 +291,50 @@ func buildGrid(v uiView, objs []resource, now time.Time) gridView {
 		if ev.start.IsZero() {
 			continue
 		}
-		summary := ev.summary
-		if summary == "" {
-			summary = "(no title)"
-		}
 		editURL := v.link("/~/event", url.Values{"name": {o.segs[2]}})
-		for _, s := range occurrences(ev, from, to) {
-			e := occurrenceEnd(ev, s).In(time.Local)
-			s = s.In(time.Local)
-			occ := ev
-			occ.start, occ.end = s, e
-			clock, _ := occ.times()
-			title := clock + " " + summary
-			if ev.location != "" {
-				title += " · " + ev.location
+		// A changed occurrence is shown at its new time instead of the one the rule gives.
+		versions := []eventInfo{ev}
+		for _, x := range ev.overrides {
+			versions[0].exdates = append(versions[0].exdates, x.recurrenceID)
+			if !x.cancelled {
+				versions = append(versions, x)
 			}
-			// Each day the occurrence touches gets its own piece.
-			for d := later(midnight(s), from); d.Before(to) && (d.Before(e) || d.Equal(s)); d = d.AddDate(0, 0, 1) {
-				day := &g.Days[index[d.Format("2006-01-02")]]
-				item := gridItem{Summary: summary, Title: title, EditURL: editURL, Past: e.Before(now)}
-				if ev.allDay {
-					day.AllDay = append(day.AllDay, item)
-					continue
+		}
+		for _, ev := range versions {
+			summary := ev.summary
+			if summary == "" {
+				summary = "(no title)"
+			}
+			for _, s := range occurrences(ev, from, to) {
+				e := occurrenceEnd(ev, s).In(time.Local)
+				s = s.In(time.Local)
+				occ := ev
+				occ.start, occ.end = s, e
+				clock, _ := occ.times()
+				title := clock + " " + summary
+				if ev.location != "" {
+					title += " · " + ev.location
 				}
-				next := d.AddDate(0, 0, 1)
-				item.start, item.end = later(s, d), earlier(e, next)
-				if item.start.Equal(s) {
-					item.Time = s.Format("15:04")
+				// Each day the occurrence touches gets its own piece.
+				for d := later(midnight(s), from); d.Before(to) && (d.Before(e) || d.Equal(s)); d = d.AddDate(0, 0, 1) {
+					day := &g.Days[index[d.Format("2006-01-02")]]
+					item := gridItem{Summary: summary, Title: title, EditURL: editURL, Past: e.Before(now)}
+					if ev.allDay {
+						day.AllDay = append(day.AllDay, item)
+						continue
+					}
+					next := d.AddDate(0, 0, 1)
+					item.start, item.end = later(s, d), earlier(e, next)
+					if item.start.Equal(s) {
+						item.Time = s.Format("15:04")
+					}
+					// Short and zero-length events still need room for a line of text.
+					item.end = earlier(later(item.end, item.start.Add(30*time.Minute)), next)
+					item.Top = dayPercent(item.start)
+					// From the duration, not the clock: the hour repeated when DST ends would go negative.
+					item.Height = min(item.end.Sub(item.start).Minutes()/(24*60)*100, 100-item.Top)
+					day.Timed = append(day.Timed, item)
 				}
-				// Short and zero-length events still need room for a line of text.
-				item.end = earlier(later(item.end, item.start.Add(30*time.Minute)), next)
-				item.Top = dayPercent(item.start)
-				// From the duration, not the clock: the hour repeated when DST ends would go negative.
-				item.Height = min(item.end.Sub(item.start).Minutes()/(24*60)*100, 100-item.Top)
-				day.Timed = append(day.Timed, item)
 			}
 		}
 	}

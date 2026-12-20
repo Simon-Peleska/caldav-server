@@ -136,7 +136,7 @@ func openDB(path string) (*sql.DB, error) {
 	// them around instead of letting database/sql close and reopen them.
 	db.SetMaxOpenConns(8)
 	db.SetMaxIdleConns(8)
-	if _, err := db.Exec(schema + alarmSchema + msgSchema + mailSchema + workSchema); err != nil {
+	if _, err := db.Exec(schema + alarmSchema + msgSchema + mailSchema + workSchema + coachSchema); err != nil {
 		db.Close()
 		return nil, err
 	}

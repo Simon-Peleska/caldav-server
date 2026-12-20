@@ -269,6 +269,9 @@ func (s *server) updateEvent(ctx context.Context, user, name string, r *http.Req
 	if !ok {
 		return http.StatusUnprocessableEntity, "E-UI-EDIT-NO-EVENT", errors.New("the calendar object has no event in it")
 	}
+	if repeats && !ev.start.IsZero() {
+		data = moveRecurrenceIDs(data, start, zone, allDay)
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE objects SET etag = ?, modified = ?, data = ? WHERE user = ? AND cal = ? AND name = ?`,
 		etagOf(data), time.Now().Unix(), data, user, uiCal, name); err != nil {
 		return http.StatusInternalServerError, "E-UI-DB-EDIT-WRITE", err
@@ -460,6 +463,32 @@ func rewriteEvent(data []byte, props []string, locationChanged bool) ([]byte, bo
 		b.WriteString(foldLine(line))
 	}
 	return []byte(b.String()), done
+}
+
+// moveRecurrenceIDs gives the changed occurrences' RECURRENCE-IDs the series'
+// new time of day, like the EXDATEs, so they still match an occurrence.
+func moveRecurrenceIDs(data []byte, start time.Time, zone string, allDay bool) []byte {
+	unfolded := strings.NewReplacer("\r\n ", "", "\r\n\t", "", "\n ", "", "\n\t", "").Replace(string(data))
+	var b strings.Builder
+	for _, line := range strings.Split(unfolded, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" {
+			continue
+		}
+		if name, params, value, ok := splitProperty(line); ok && name == "RECURRENCE-ID" {
+			if x, _, _ := parseTime(value, params); !x.IsZero() {
+				x = x.In(start.Location())
+				day := time.Date(x.Year(), x.Month(), x.Day(), start.Hour(), start.Minute(), 0, 0, start.Location())
+				if allDay {
+					line = "RECURRENCE-ID;VALUE=DATE:" + day.Format("20060102")
+				} else {
+					line = stampTime("RECURRENCE-ID", zone, day)
+				}
+			}
+		}
+		b.WriteString(foldLine(line))
+	}
+	return []byte(b.String())
 }
 
 var _ = template.Must(uiTemplates.New("eventform").Parse(`

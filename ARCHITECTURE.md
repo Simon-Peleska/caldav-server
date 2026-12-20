@@ -10,7 +10,7 @@ Server-rendered `html/template` pages under `/~/` (`~` can't start a user name, 
 - Live updates without websockets: `#events` polls every 10 s with the ctag it was rendered from. The server answers 204 (htmx doesn't swap) if the ctag is unchanged, so an idle tab costs one point lookup per 10 s.
 - Errors: `uiError` logs the code and returns it with `HX-Retarget: #error`, so htmx shows it in the error box whatever element made the request. Add, edit and delete responses clear the box with an out-of-band swap; polls don't, so a background sync can't wipe an error the user is reading.
 - CSRF: basic-auth credentials ride along on cross-site requests, so every UI request goes through `http.CrossOriginProtection` (Sec-Fetch-Site / Origin).
-- Event dialog (`eventform.go`): one `<dialog id="event">` whose body is loaded by `GET /~/event` (empty for "New event", prefilled with `?name=`, or starting at `?at=2006-01-02T15:04` / all day on `?at=2006-01-02`, which a double click on the grid sends; the script works out the half hour from where the click hit the column). It posts to `POST /~/events` (add) or `PUT /~/events?name=` (edit) and closes when the response is not an error. Edits carry the etag the form was rendered from and fail with 409 if a client changed the event since. `rewriteEvent` replaces only the properties the form owns (DTSTAMP, LAST-MODIFIED, DTSTART, DTEND, DURATION, SUMMARY, LOCATION, RRULE, EXDATE, and Apple's map pin when the location changes) in the first VEVENT and keeps every other line, so alarms, notes, VTIMEZONEs and overrides survive. Times are edited in the event's own zone: floating stays floating, a TZID stays that TZID, UTC stays UTC (in the server's zone a weekly rule's weekdays could differ from the ones it repeats on). An RRULE the form can't show (e.g. BYDAY=2TU) is offered as "Custom: …" and kept verbatim unless the user picks another repeat, except that its UNTIL is converted when the event switches between all-day and timed. EXDATEs keep their dates but take the start's new time of day and type, so a moved start time still skips them; moving the start by days isn't followed, since with BYDAY rules the occurrences don't move with it. Tasks (VTODO) can't be opened in the dialog. Visibility of the time, repeat and weekday fields is pure CSS (`:has`), no script.
+- Event dialog (`eventform.go`): one `<dialog id="event">` whose body is loaded by `GET /~/event` (empty for "New event", prefilled with `?name=`, or starting at `?at=2006-01-02T15:04` / all day on `?at=2006-01-02`, which a double click on the grid sends; the script works out the half hour from where the click hit the column). It posts to `POST /~/events` (add) or `PUT /~/events?name=` (edit) and closes when the response is not an error. Edits carry the etag the form was rendered from and fail with 409 if a client changed the event since. `rewriteEvent` replaces only the properties the form owns (DTSTAMP, LAST-MODIFIED, DTSTART, DTEND, DURATION, SUMMARY, LOCATION, RRULE, EXDATE, and Apple's map pin when the location changes) in the first VEVENT and keeps every other line, so alarms, notes, VTIMEZONEs and overrides survive. Times are edited in the event's own zone: floating stays floating, a TZID stays that TZID, UTC stays UTC (in the server's zone a weekly rule's weekdays could differ from the ones it repeats on). An RRULE the form can't show (e.g. BYDAY=2TU) is offered as "Custom: …" and kept verbatim unless the user picks another repeat, except that its UNTIL is converted when the event switches between all-day and timed. EXDATEs and overrides' RECURRENCE-IDs keep their dates but take the start's new time of day and type, so a moved start time still skips them; moving the start by days isn't followed, since with BYDAY rules the occurrences don't move with it. Tasks (VTODO) can't be opened in the dialog. Visibility of the time, repeat and weekday fields is pure CSS (`:has`), no script.
 - Event display parses only SUMMARY / DTSTART / DTEND / DUE of the first VEVENT or VTODO (the dialog also reads LOCATION and RRULE). Times are shown as written in the event, with their TZID, since the server doesn't know the viewer's zone. The list doesn't expand recurrences: a repeating event is listed once, never counted as past, under its first date if that is still ahead, otherwise in a "Repeating" group after the dated events. `DURATION` counts as the end when there is no DTEND, and completed tasks are listed like open ones. Events added in the UI use floating local times (or all-day dates).
 - Views: day, week, month and list, chosen by `view` and `date` in the page URL (`uiView`, `grid.go`). A page URL without `view` gets the day on phones (User-Agent contains `Mobi`) and the week everywhere else (`defaultMode`); every link and every request the section makes names its view, so only that first load depends on the device. A section request without `view` (a tab opened before the views existed) gets the list. The section carries the view into every request it makes (poll, dialog, add, edit, delete); approving a suggestion has its own URL, so it reads the page's view from htmx's `HX-Current-URL`. Moving between days, weeks or months is a plain link that loads the page, which keeps the dialog's URLs right without any client state.
 - Sidebar (`sidebar.go`): an `<aside>` left of the page with mini months. The page renders twelve, from three months before the shown date; when the column is scrolled within two screen heights of either end, the script fetches six more from `GET /~/months?from=2006-01` (carrying the view, so day links and the "shown" marks match the page) and inserts them. When they go on top, the old first month is put back where it was on screen. That is not done by adding the inserted height, because `scroll-snap-type: y mandatory` (every stop lands on a month heading) may already have kept the snapped month in place, and adding the height would move it twice. `overflow-anchor: none` keeps Chrome's own scroll anchoring out of it. Open/closed is a class on `<body>`, set by an inline script before the first paint from `localStorage`, which only wide screens with a mouse (`hover: hover`) write and read: on a phone every page load starts closed, even held sideways (below 40rem it is an overlay). A click outside the sidebar closes it; below 40rem that click does nothing else, and on wider screens a double-click starting with it is ignored, because the page widens under the second click. A failed fetch stops loading at that end until the next page load (`E-UI-MONTHS-FETCH` when the request fails, `E-UI-MONTHS-STATUS` for an error page without our code). It is outside `#events`, so polls don't touch it.
@@ -109,132 +109,106 @@ A hidden calendar for open suggestions was considered and rejected: CalDAV clien
 - Approve writes what the form says (so the user's edits win) as a VEVENT with floating local times, in the same transaction as the state change, then returns the card plus `#events` out of band. The UID is the suggestion's uid; `DESCRIPTION` names the chat; tasks get `X-COACH-FLEXIBLE:TRUE`. Approving a move changes only DTSTART/DTEND/DURATION/SUMMARY of the existing entry (`retimeEvent`), so alarms and notes added in a calendar app survive, and marks the old suggestion `replaced`; the card says what it moves from. If the entry is gone by then, it is added as new.
 - Known limits: the card re-renders whole on every decision and poll, so half-typed edits in another suggestion are lost; deciding resets the event list's "past" toggle; multi-day suggestions become one-day entries (the form has one date).
 
-## Coach (planned, not built)
+## Coach (`coach.go`, build step 1 done)
 
 What it must do is in `SPECIFICATION.md`. The design rests on one split:
 
-- **Following the plan is deterministic Go.** This covers what's now, when to nudge and re-timing after an overrun. It runs in the server, needs no network and answers in milliseconds.
-- **Changing the plan is Claude.** This covers understanding a brain dump or an email, and judgment calls such as "more park time?". Claude calls tools on the server; it never holds state of its own.
+- **Following the plan is deterministic Go:** recording signals, what's now, when to nudge, laying out flexible items, re-timing after an overrun. It needs no network and answers in milliseconds.
+- **Choosing between options is the Hetzner model** (the same `askModel` client as for messages, `json_schema` answers checked in Go). Go builds the options that are actually possible; the model picks one and gives a one-line reason. It never computes times, so a small, fast model is enough.
 
-So when Claude is down, the day still runs, just less cleverly.
+When the model is down, the day still runs on fixed rules, just less cleverly.
 
 ```
- iPhone Shortcuts ──signals──▶ POST /~/api/signal ─┐
- Action Button / Siri ─done──▶ POST /~/api/done  ──┤
- /~/now page (Done/Skip/+5) ───────────────────────┤
-                                                   ▼
-                                    ┌──────────── engine (Go) ────────────┐
- Claude Code / Claude app ──MCP──▶  │ plan_items · routines · places      │──▶ Signal notify group
-   (brain dump, shared email)       │ schedule() · tick every 30 s        │──▶ "plan" CalDAV calendar
-                                    └───────┬─────────────────────────────┘
-                                            │ decision points (left work, …)
-                                            ▼
-                                  claude -p job queue (one at a time,
-                                  timeout, deterministic fallback)
+ iOS Shortcuts automations ─▶ POST /~/api/signal {type, place?, tag?, at?}
+ Action Button / Siri ──────▶ POST /~/api/done | skip | more
+ /~/now page, Signal replies ─────────┐
+                                      ▼
+                       ┌────────── engine (Go) ──────────┐
+                       │ signals · plan_items · chores   │──▶ Signal notify group
+                       │ schedule() · tick every 30 s    │──▶ calendar (flexible entries
+                       └──────┬──────────────────────────┘     rewritten in place)
+                              │ decision points (left work, arrived home, …)
+                              ▼
+               Hetzner model: pick one of the options Go built
+               (timeout, fixed-rule fallback, checked before writing)
 ```
+
+### Signals
+
+- **`POST /~/api/signal {type, place?, tag?, at?}`**, called by Shortcuts automations (same proxy basic auth). Types:
+  - `left` / `arrived` with `place` (`home`, `work`);
+  - `woke` (Sleep wake-up, alarm stopped);
+  - `tag` with the NFC tag's name (e.g. `washer`): starts or finishes the chore bound to it;
+  - `night` (charger connected / Sleep Focus), `workout-start` / `workout-end`.
+- **Idempotent:** iOS automations fire late, twice or never. A second identical signal within 10 min is ignored, and a stale `at` is honored rather than replaced by now.
+- **Missing signals:** the user can always confirm by hand; `/~/now` shows "Did you leave?" when a leave-by time passes without `left`.
+- Every signal is stored (`signals` table) and logged before anything acts on it, so a wrong decision can be traced to what came in.
+- Built so far: `left`/`arrived` with `home`/`work`, and `left work`. That finds the `COACH_WORK_TITLE` entry that started that day before the leaving time and sets its end, all in one transaction under `s.mu`. A repeating entry gets a RECURRENCE-ID override VEVENT in the same object (replacing an earlier override for that day), so the series and other days stay as they are. `parseEvent` reads those overrides and `buildGrid` shows them in place of the occurrence they replace.
+
+### Decision points
+
+| Signal | Go does | Model chooses |
+|---|---|---|
+| `left work` | Sets the work entry's end to `at` (see below); gathers the evening: next fixed item, sunset, weather, days since groceries, last time outside | groceries, park or home, with a reason |
+| `arrived home` | Computes the block: at most 60 min, less if a fixed item comes sooner; lists open flexible tasks and due chores, oldest first (by when they came in or became due) | which of them go into the block |
+| `woke` | Starts the morning routine at `at` | nothing |
+
+- The answer is a JSON object with the option's id and a reason; an id Go didn't offer is a failure (`E-COACH-LLM-…`), and the fixed rule picks instead. The message says that it did, with the code.
+- A leave-work recommendation is only a message: the user goes where they like. Whatever they actually do shows up in the next signal (`arrived home` at 19:30 gets a shorter house block).
+- **Work's end:** work is fixed, but setting its end to when the user actually left records what happened rather than moving an appointment, so it needs no approval. Work is a weekly RRULE, so this writes an override for that day (a `RECURRENCE-ID` instance), not the series. The search goes by where occurrences are now (moved overrides count at their new time, cancelled ones not at all). An existing override for the day only gets a new DTEND; a new one is a copy of the series' VEVENT without its rule, since overrides inherit nothing (alarms, notes). A failed attempt drops its signal, so the retry isn't a repeat.
+
+### What may move
+
+- **Flexible** = `X-COACH-FLEXIBLE:TRUE` on the VEVENT (placed tasks already have it; the event dialog gets a checkbox for appointments). The scheduler rewrites these in place (`retimeEvent`, so alarms and notes survive) and tells the user afterwards with an undo link.
+- **Everything else is fixed.** A needed move of a fixed entry becomes a suggestion (the existing `suggestions` flow: Signal 👍 / 👎 or Approve in the UI), with kind `move`.
 
 ### Data (new tables)
 
-- **`plan_items(user, id, day, title, kind, state, fixed, priority, start, dur, est, place, parent, source, reason, done_at)`:**
-  - `kind`: task, trip, appointment or free.
-  - `state`: pending, active, done or skipped.
-  - `fixed` items (appointments, work) are never moved by the scheduler.
-  - `est` is the duration estimate; `dur` is what it actually took once done.
-- **`routines(user, name, steps)`:** steps is a JSON array of `{title, est, optional, priority}`. The morning, the evening and "leave the house" are routines.
-- **`durations(user, title, minutes, at)`:** each finished task adds a row. A task's estimate is the 75th percentile of its last 20 rows, so it leans long.
-- **`places(user, name, lat, lon, radius)`:** home, work, the park. Trips are computed between places.
-- **`travel(user, from, to, minutes, at)`:** measured trips, from leave and arrive signals.
-- **`plan_log(user, at, actor, change, reason, undo)`:** every change made by the engine, Claude or the user, with a one-line reason and the inverse operation. This drives "why did this change?" and undo.
+- **`signals(user, at, type, place, received)`:** every signal as it came in (built; `tag` comes with NFC tags, and `place` becomes optional with the other types).
+- **`plan_items(user, id, day, title, kind, state, start, est, dur, chore, reason, done_at)`:** the day's flexible items that aren't calendar entries (routine steps, house-block tasks). `state`: pending, active, done, skipped. `est` is the estimate; `dur` what it took.
+- **`chores(user, name, every, est, tag, follow_up, follow_after, last_done)`:** interval chores. Due at `last_done + every`; doing one sets `last_done` to when it was actually done. `tag` binds an NFC tag; `follow_up` + `follow_after` ("hang up laundry", 2 h) are queued when it starts.
+- **`routines(user, name, steps)`:** steps is a JSON array of `{title, est, optional}`.
+- **`durations(user, title, minutes, at)`:** each finished item adds a row. An estimate is the 75th percentile of the last 20, so it leans long.
+- **`plan_log(user, at, actor, change, reason, undo)`:** every change by the engine, the model or the user, with a one-line reason and the inverse operation. Drives "why did this change?" and undo.
 
-Appointments stay ordinary events in the user's calendars, so iOS Calendar, email invites and CalDAV keep working. The engine reads them (it already parses them for alarms) as fixed items, and doesn't copy them into `plan_items`. Exception: events marked `X-COACH-FLEXIBLE:TRUE` (approved tasks from messages) are flexible, and the scheduler moves them by rewriting the event in place.
+Appointments stay ordinary events in the user's calendars, so iOS Calendar, email invites and CalDAV keep working. The engine reads them as fixed items (it already parses them for alarms), except those marked flexible.
 
 ### The scheduler
 
-`schedule(user, now)` is one plain function that runs after every change.
+`schedule(user, now)` is one plain function that runs after every signal and change.
 
-1. **Gather:**
-   - fixed items from the calendars;
-   - flexible pending items from `plan_items`;
-   - the active item.
-2. **For each fixed item with a place different from the current one, insert in front of it:**
-   - a trip: travel time from `travel`, else from the routing API, else a default;
-   - a buffer: `max(5 min, 15% of the trip)`;
-   - a "get ready to leave" step.
+1. **Gather:** fixed items from the calendars, flexible calendar entries, pending `plan_items`, due chores, the active item.
+2. **For each fixed item with a place different from the current one**, insert a trip (learned travel time, else a default), a buffer (`max(5 min, 15 % of the trip)`) and a "get ready to leave" step. The trip's start is the leave-by time.
+3. **Lay out flexible items oldest first** (when they came in or became due; priorities may come later), from `max(now, active item's planned end)`, into the gaps before each leave-by. An item that doesn't fit moves to the next gap; an optional one that fits nowhere today is skipped, logged with "no time".
+4. **Write the new times** in one transaction and log what moved.
 
-   The trip's start is the leave-by time.
-3. **Lay out flexible items in order (priority, then insertion), starting at `max(now, active item's planned end)`, into the gaps before each leave-by.**
-   - An item that doesn't fit moves to the next gap.
-   - An optional item that fits nowhere today is marked skipped, and the change is logged with the reason "no time".
-4. **Write the new start times** in one transaction, and log what moved.
-
-It's a greedy fill, not an optimizer: a day has around 20 items, and a predictable plan beats an optimal one the user can't follow.
+A greedy fill, not an optimizer: a day has about 20 items, and a predictable plan beats an optimal one the user can't follow.
 
 ### The one current item
 
-- **Choosing it:** the active item is the earliest pending item whose start ≤ now. When there is none, it's "free until HH:MM" (shown as such, so the screen is never empty).
-- **Activating the next item:** only after the active one is confirmed (done, skipped or +5 min) or a signal ends it. Each activation sends one message: "Now: shower (15 min)".
-- **Overrun (`tick`, every 30 s, next to `alarmLoop`):**
-  1. At the planned end: "Done with shower?" with Done / +5 actions.
-  2. After another 5 min: a second nudge, and `schedule` re-runs, which shifts everything flexible.
-  3. If a leave-by time is now at risk: the message says what gets dropped ("Skip breakfast, leave in 10 min").
-- **`/~/now`** is one card: title, time left, and three big buttons. It is the home-screen app's start page. The day's list and the calendar are links below it.
-
-### Inputs
-
-- **`POST /~/api/signal {type, place?, at?}`**, called by Shortcuts automations. Types:
-  - `woke` (Sleep "wake up" / alarm stopped): starts the morning routine at `at`.
-  - `left`, `arrived` (location automations for saved places): confirm or end trips, record travel times, mark "leave for work" done.
-  - `free` (manual): "I have time now".
-- **`POST /~/api/done` / `/skip` / `/more`** act on the active item: the Action Button, Siri, and notification actions.
-- **Auth:** same as everything else (the proxy's basic auth). Shortcuts' "Get contents of URL" can send the header.
-- **Duplicates:** iOS location automations are flaky, firing late, twice or never. So signals are idempotent: a second identical signal within 10 min is ignored, and a stale `at` is honored rather than replaced by now.
-- **Missing signals:** the user can always tap Done instead, and `/~/now` shows "Did you leave?" when a trip's leave-by time passes without a `left`.
-
-### Claude
-
-- **One MCP server, in the Go binary at `/~/mcp`** (streamable HTTP), with tools:
-  - `now`, `get_day(date)`;
-  - `add_appointment(title, start, end, place, notes)`: writes a VEVENT into the user's calendar;
-  - `add_task(title, est, priority, day?, optional?)`;
-  - `update_item`, `remove_item`;
-  - `set_routine`, `get_preferences` / `set_preferences`;
-  - `undo(log_id)`.
-
-  Every tool requires a `reason` string, which goes into `plan_log`. The server re-runs `schedule` after each write, so Claude never computes times itself.
-- **Brain dumps:** in a Claude Code session with this MCP server configured, or in the Claude app with it added as a custom connector.
-- **Shared emails:** shared into the Claude app; Claude extracts the appointment and calls `add_appointment`.
-- **Decision points** are moments where judgment helps: the `left` signal at work, the evening plan at a fixed time, and a free gap over 45 min.
-  - The engine queues a job.
-  - A worker runs `claude -p` with the MCP tools, a short prompt (the day, the weather, preferences, what happened today) and a 60 s timeout.
-  - Only one job runs at a time, and jobs for the same user and point are deduplicated.
-  - If the job fails or times out, the deterministic plan stands. The user gets a message with the error code (`E-COACH-CLAUDE-*`), so a missing decision is never silent.
-- **Preferences:** a free-text note per user ("I like the park when it's dry and over 10 °C"), read by Claude, not by Go. Claude can update it when the user says so.
+- **Choosing it:** the earliest pending item whose start ≤ now; with none, "free until HH:MM".
+- **Next item:** only after the active one is confirmed (a signal, done, skipped, +5 min). Each activation sends one message: "Now: shower (15 min)".
+- **Overrun (`tick`, every 30 s, next to `alarmLoop`):** at the planned end, if no signal confirmed it, "Done with shower?". Inside the house block, a nudge every 5 min until it's confirmed. Outside it, that one question is all: no repeats, and `schedule` moves the item on if it stays unconfirmed. If a leave-by is at risk, the message says what gets dropped.
+- **`/~/now`:** one card with title, time left and three big buttons. The day and the calendar are links below it.
 
 ### Outputs
 
-- **Messages:** through the Signal notify group (`notifyOnSignal`), one per activation, nudge or decision, each with a link to `/~/now`.
-- **Calendar mirror:** a read-only `plan` calendar per user. `schedule` rewrites its objects (one VEVENT per item, with uid = item id) in the same transaction, then bumps its ctag, so iOS Calendar shows the live plan next to the real appointments. CalDAV writes to it are refused.
+- **Messages:** through the Signal notify group (`notifyOnSignal`): one per activation, nudge, decision and automatic change, each with its reason and a link to `/~/now` (and undo where it applies). Replies "done", "skip", "undo" act on the latest one.
+- **Calendar:** flexible entries are rewritten in place; routine steps and house-block items are not calendar entries (they would flood the calendar), only shown on `/~/now` and in the day view.
 
 ### External data
 
-- **Weather:** Open-Meteo (no key), cached for an hour, only fetched for decision prompts.
-- **Travel:** learned trip times first. Before enough are known, a routing API (to be chosen) or a fixed default per place pair.
+- **Weather and sunset:** Open-Meteo (no key), cached for an hour, fetched only for decision points.
+- **Travel:** learned from `left` → `arrived` pairs; a fixed default before that.
 
 ### Build order
 
-1. `plan_items`, routines, `schedule`, `tick`, `/~/now`, the done/skip/more API, a message on activation. Usable on its own, with routines set by hand.
-2. The `/~/mcp` endpoint, so brain dumps and emails work from Claude Code and the Claude app.
-3. Shortcuts signals: wake, leave and arrive, plus the Action Button.
-4. Decision points with headless Claude, weather and travel.
-5. Learned durations and travel times, chores with follow-ups, and the plan calendar mirror.
-
-### Open questions
-
-- **Running Claude on the server:** `claude -p` logged in with a subscription, or the API with a key? This decides cost and what happens at quota limits.
-- **Auth for the Claude app connector:** custom connectors want OAuth, while the proxy does basic auth. Either a small OAuth shim or a per-user token on `/~/mcp`.
-- **Routing provider** for travel times, or just learning them.
-- **Work hours:** fixed (one appointment per weekday) or variable?
-- **Pushiness:** how many nudges per item, and quiet hours.
+1. **Signals (built):** `POST /~/api/signal`, the `signals` table, and `left work` setting the work entry's end (with RECURRENCE-ID overrides shown in the grid). Useful on day one, and it proves the Shortcuts automations.
+2. **Done / Skip** for flexible entries (web UI, Signal reply), and missed flexible entries moving to the next free slot.
+3. **Interval chores** and the `arrived home` house block.
+4. **The `left work` recommendation** with the Hetzner model, weather and daylight.
+5. `/~/now`, `tick` and nudges; routines and `woke`; NFC tags and follow-ups; learned durations and travel times.
+6. **Chat** through the Signal group.
 
 ## Storage
 
